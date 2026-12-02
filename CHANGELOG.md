@@ -3,6 +3,17 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-02 (time to first human review)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds time to first human review to the weekly snapshot for pull requests opened in the UTC window. The median is hours from open to the first review or issue comment by a non-bot user, with the sample size and how many pull requests were omitted because they had no human review or comment. A user is a bot when GitHub marks them as a bot or their login ends with `[bot]` (`coderabbitai[bot]`, `software-factory-line[bot]`, `dependabot[bot]`, and GitHub Apps). The metrics workflow is unchanged. New cases in `scripts/test-factory-pr-metrics.sh` (#553).
+
+### Fixed
+
+- Bare known-bot logins count as bots even when `gh pr list` returns only `{ "login": "coderabbitai" }` (no `is_bot`, no `[bot]` suffix). The same rule covers `dependabot`, `github-actions`, and `software-factory-line`, compared case-insensitively, with or without a `[bot]` suffix. A comment from one of those logins seconds after open is not the first human event (#553).
+- A GitHub App whose `gh pr list` comment author is only a bare login, and whose login is not a known-bot name, is still a bot when the issue-comment API reports `user.type` of `Bot`. A REST login ending in `[bot]` matches that bare login. The App's comment is not the first human event (#553).
+
 ## 2026-12-02 (short label dwell in weekly metrics)
 
 ### Fixed
