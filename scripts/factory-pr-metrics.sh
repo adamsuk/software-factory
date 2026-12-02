@@ -5,10 +5,21 @@
 #
 # Exit 2: a flag is missing, or the repo or either date is invalid, or since
 # is not strictly before until. No gh call and no stdout.
-# Exit 7: a gh read failed, its output is not a JSON list, or a list has
-# 200 items (the request cap, so the totals would be incomplete). No stdout.
+# Exit 7: a gh read failed, its output is not a JSON list, or a `gh pr list`
+# result has 200 items (that request's cap, so the totals would be incomplete).
+# No stdout. The issue-comment read below is paginated and is not capped at 200.
 # --since is inclusive and --until is exclusive. Both dates are UTC midnights.
-# The only gh calls are the two `gh pr list` reads below.
+# gh calls: the two `gh pr list` reads below, and, when a pull request opened
+# in the window has an issue-comment author who is not already a bot by the
+# rules in the next paragraph, one batched `gh api --paginate` read of
+# `/repos/{owner}/{name}/issues/comments?since={since}T00:00:00Z&per_page=100`.
+# That read is not one request per comment. `gh pr list` returns each nested
+# comment author as {"login": "..."} only, with no is_bot field and no [bot]
+# suffix. The issue-comment read is the bot signal for that actor: `user.type`
+# of Bot. REST logins for GitHub Apps usually end in [bot]; the `gh pr list`
+# login does not, so the match drops a trailing [bot] and compares
+# case-insensitively. A failed read, or a payload that is not a JSON list,
+# exits 7 with no stdout.
 # Station 08 matches two whole-line shapes: `api_equiv_usd:` then a
 # non-negative number with at most two decimal places, and `attempt:` then
 # `1`, `2`, or `3`.
@@ -21,15 +32,19 @@
 # (author.is_bot is true, author.__typename is Bot, or author.type is Bot);
 # their login ends with [bot], including coderabbitai[bot],
 # software-factory-line[bot], dependabot[bot], github-actions[bot], and other
-# GitHub Apps; or the login, compared case-insensitively, is one of the bare
+# GitHub Apps; the login, compared case-insensitively, is one of the bare
 # known-bot names coderabbitai, dependabot, github-actions, and
 # software-factory-line (with or without a [bot] suffix; the suffix form is
-# already covered by the [bot] rule). gh pr list returns those authors as
-# {"login": "coderabbitai"} with no is_bot field and no [bot] suffix. That
-# shape is still a bot. is_bot false does not make a [bot] login or a known
-# bare login human. Human reviews and human issue comments both count. Pull
-# requests with no human review or comment are omitted from the median and
-# counted separately. The median is hours to one decimal place.
+# already covered by the [bot] rule); or that login matches an issue-comment
+# actor whose user.type is Bot (same case-insensitive match, trailing [bot]
+# ignored). gh pr list returns the known bots as {"login": "coderabbitai"}
+# with no is_bot field and no [bot] suffix, and returns any other GitHub App
+# the same way. Both shapes are still bots. is_bot false does not make a
+# [bot] login, a known bare login, or a looked-up Bot human. The looked-up
+# Bot login applies to reviews and issue comments. Human reviews and human
+# issue comments both count. Pull requests with no human review or comment
+# are omitted from the median and counted separately. The median is hours to
+# one decimal place.
 set -euo pipefail
 
 export LC_ALL=C
@@ -122,9 +137,13 @@ fi
 
 require_short_list "$open_file" || exit 7
 
+# When an in-window issue comment still looks human, the python below makes
+# one batched `gh api --paginate` read of issue comments for user.type.
+# A failed read exits 7, the same as the two reads above.
 python3 - "$all_file" "$open_file" "$repo" "$since" "$until" << 'PY' || exit 7
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -181,10 +200,25 @@ KNOWN_BOT_LOGINS = {
     "software-factory-line",
 }
 
+# Normalized logins whose issue-comment user.type is Bot.
+LOOKED_UP_BOTS = set()
+
+
+def login_key(login):
+    # REST app logins end in [bot]. gh pr list (GraphQL) omits that suffix.
+    if not isinstance(login, str) or login == "":
+        return None
+    key = login.lower()
+    if key.endswith("[bot]"):
+        key = key[:-5]
+    if key == "":
+        return None
+    return key
+
 
 def author_is_bot(author):
     # Missing authors are not human. is_bot false does not override a [bot]
-    # login or a bare known-bot login (compared case-insensitively).
+    # login, a bare known-bot login, or an issue-comment user.type of Bot.
     if not isinstance(author, dict):
         return True
     if author.get("is_bot") is True:
@@ -197,6 +231,9 @@ def author_is_bot(author):
     if isinstance(login, str) and login.endswith("[bot]"):
         return True
     if isinstance(login, str) and login.lower() in KNOWN_BOT_LOGINS:
+        return True
+    key = login_key(login)
+    if key is not None and key in LOOKED_UP_BOTS:
         return True
     if not isinstance(login, str) or login == "":
         return True
@@ -278,6 +315,66 @@ def format_cents(cents):
     return f"{cents // 100}.{cents % 100:02d}"
 
 
+def unresolved_comment_author(prs):
+    # An in-window issue-comment author the rules above do not already call a
+    # bot. gh pr list has no bot flag for that login, so it needs user.type.
+    for pr in prs:
+        if not isinstance(pr, dict):
+            continue
+        opened = parse_instant(pr.get("createdAt"))
+        if not in_window(opened):
+            continue
+        comments = pr.get("comments")
+        if not isinstance(comments, list):
+            continue
+        for comment in comments:
+            if not isinstance(comment, dict):
+                continue
+            if not author_is_bot(comment.get("author")):
+                return True
+    return False
+
+
+def load_issue_comment_bot_logins(prs):
+    if not unresolved_comment_author(prs):
+        return set()
+    owner, name = repo.split("/", 1)
+    endpoint = (
+        f"/repos/{owner}/{name}/issues/comments"
+        f"?since={since}T00:00:00Z&per_page=100"
+    )
+    try:
+        proc = subprocess.run(
+            ["gh", "api", "--paginate", endpoint],
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+    except (OSError, UnicodeError):
+        raise SystemExit(7)
+    if proc.returncode != 0:
+        raise SystemExit(7)
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(7)
+    if not isinstance(payload, list):
+        raise SystemExit(7)
+    found = set()
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        user = item.get("user")
+        if not isinstance(user, dict) or user.get("type") != "Bot":
+            continue
+        key = login_key(user.get("login"))
+        if key is not None:
+            found.add(key)
+    return found
+
+
 def main():
     with open(all_path, encoding="utf-8") as handle:
         kept_source = json.load(handle)
@@ -285,6 +382,8 @@ def main():
         open_source = json.load(handle)
     if not isinstance(kept_source, list) or not isinstance(open_source, list):
         raise SystemExit(7)
+
+    LOOKED_UP_BOTS.update(load_issue_comment_bot_logins(kept_source))
 
     total_cents = 0
     scored = 0

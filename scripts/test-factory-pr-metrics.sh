@@ -38,6 +38,8 @@ bin=$root/bin
 log=$root/gh.log
 all_json=$root/all.json
 open_json=$root/open.json
+actor_json=$root/actor.json
+actor_log=$root/gh-actor.log
 stdout_file=$root/stdout.txt
 stderr_file=$root/stderr.txt
 expected_file=$root/expected.txt
@@ -47,6 +49,28 @@ mkdir -p "$bin"
 cat > "$bin/gh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+
+# Batched issue-comment read (user.type). Not written to GH_LOG: existing
+# cases assert that log is exactly the two `gh pr list` calls. Recorded in
+# GH_ACTOR_LOG instead. The default body is an empty list, so a login that
+# is not already a bot stays human when a case does not set a Bot fixture.
+if [[ "${1:-}" == api ]]; then
+  if [[ -n "${GH_ACTOR_LOG:-}" ]]; then
+    {
+      printf '%s\n' "$@"
+      printf '%s\n' '---'
+    } >> "$GH_ACTOR_LOG"
+  fi
+  code=${GH_ACTOR_STATUS:-0}
+  [[ "$code" == 0 ]] || exit "$code"
+  if [[ -n "${GH_ACTOR_JSON:-}" ]]; then
+    cat "$GH_ACTOR_JSON"
+  else
+    printf '%s\n' '[]'
+  fi
+  exit 0
+fi
+
 {
   printf '%s\n' "$@"
   printf '%s\n' '---'
@@ -110,11 +134,16 @@ hash -r
 
 # The fake gh reads these. They are not expanded in this file.
 # shellcheck disable=SC2034
+printf '%s\n' '[]' > "$actor_json"
+: > "$actor_log"
 export GH_LOG="$log" \
   GH_ALL_JSON="$all_json" \
   GH_OPEN_JSON="$open_json" \
+  GH_ACTOR_JSON="$actor_json" \
+  GH_ACTOR_LOG="$actor_log" \
   GH_ALL_STATUS=0 \
-  GH_OPEN_STATUS=0
+  GH_OPEN_STATUS=0 \
+  GH_ACTOR_STATUS=0
 
 tname=path
 [[ "$(command -v gh)" == "$bin/gh" ]] || fail "gh is not the fake"
@@ -126,15 +155,19 @@ done < <(type -ap gh)
 
 prepare() {
   : > "$log"
+  : > "$actor_log"
   printf '%s\n' '[]' > "$all_json"
   printf '%s\n' '[]' > "$open_json"
+  printf '%s\n' '[]' > "$actor_json"
   GH_ALL_STATUS=0
   GH_OPEN_STATUS=0
-  export GH_ALL_STATUS GH_OPEN_STATUS
+  GH_ACTOR_STATUS=0
+  export GH_ALL_STATUS GH_OPEN_STATUS GH_ACTOR_STATUS
 }
 
 run_script() {
   : > "$log"
+  : > "$actor_log"
   status=0
   "$metrics" "$@" >"$stdout_file" 2>"$stderr_file" || status=$?
 }
@@ -160,6 +193,9 @@ assert_same() {
 assert_no_mutations() {
   if grep -E -x -q 'edit|merge|create|ready' "$log"; then
     fail "gh log has a mutating subcommand"
+  fi
+  if [[ -f "$actor_log" ]] && grep -E -x -q 'edit|merge|create|ready' "$actor_log"; then
+    fail "gh actor log has a mutating subcommand"
   fi
 }
 
@@ -234,6 +270,18 @@ append_open_call() {
     printf '%s\n' number,headRefName
     printf '%s\n' ---
   } >> "$dest"
+}
+
+write_actor_call() {
+  local dest=$1
+  local repo_name=$2
+  local since_day=$3
+  {
+    printf '%s\n' api
+    printf '%s\n' --paginate
+    printf '%s\n' "/repos/${repo_name}/issues/comments?since=${since_day}T00:00:00Z&per_page=100"
+    printf '%s\n' ---
+  } > "$dest"
 }
 
 write_n_items() {
@@ -1406,6 +1454,183 @@ assert_same "$stdout_file" "$expected_file" stdout
 write_all_call "$expected_log" "$default_repo" "$default_since"
 append_open_call "$expected_log" "$default_repo"
 assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# gh pr list author is only {"login": "weekly-digest"}: not a known-bot name,
+# no [bot] suffix, no is_bot. The issue-comment read is the bot signal:
+# user.type Bot, REST login weekly-digest[bot]. A comment at +5s must not
+# count. The later human comment is first (4.0h). A pull request whose only
+# event is that App is omitted. ada is type User on the same read and still
+# counts. One paginated call covers every comment. This fails if the bare
+# login is human: the median collapses to 0.0h and the App-only pull request
+# is not omitted.
+tname=ttfr-bare-app-user-type
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 30,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-app",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-21T00:00:05Z",
+            },
+            {
+                "author": {"login": "ada"},
+                "createdAt": "2026-10-21T04:00:00Z",
+            },
+        ],
+    },
+    {
+        "number": 31,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-app-only",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-22T00:00:03Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+cat > "$actor_json" << 'EOF'
+[
+  {
+    "id": 9001,
+    "created_at": "2026-10-21T00:00:05Z",
+    "issue_url": "https://api.github.com/repos/acme/software-factory/issues/30",
+    "user": {"login": "weekly-digest[bot]", "type": "Bot"}
+  },
+  {
+    "id": 9002,
+    "created_at": "2026-10-22T00:00:03Z",
+    "issue_url": "https://api.github.com/repos/acme/software-factory/issues/31",
+    "user": {"login": "weekly-digest[bot]", "type": "Bot"}
+  },
+  {
+    "id": 9003,
+    "created_at": "2026-10-21T04:00:00Z",
+    "issue_url": "https://api.github.com/repos/acme/software-factory/issues/30",
+    "user": {"login": "ada", "type": "User"}
+  }
+]
+EOF
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 4.0 1 1
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+write_actor_call "$expected_log" "$default_repo" "$default_since"
+assert_same "$actor_log" "$expected_log" "gh actor log"
+assert_no_mutations
+
+# The issue-comment read failed. Exit 7, no stdout. The pr list log is unchanged.
+tname=ttfr-actor-lookup-fails
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 40,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T01:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-21T00:10:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+GH_ACTOR_STATUS=1
+export GH_ACTOR_STATUS
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 7
+assert_empty "$stdout_file" stdout
+assert_empty "$stderr_file" stderr
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+write_actor_call "$expected_log" "$default_repo" "$default_since"
+assert_same "$actor_log" "$expected_log" "gh actor log"
+assert_no_mutations
+
+# A 200 response that is not a JSON list is a failed read. Exit 7, no stdout.
+tname=ttfr-actor-lookup-not-list
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 41,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T01:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-21T00:10:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+printf '%s\n' '{"message":"nope"}' > "$actor_json"
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 7
+assert_empty "$stdout_file" stdout
+assert_empty "$stderr_file" stderr
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+write_actor_call "$expected_log" "$default_repo" "$default_since"
+assert_same "$actor_log" "$expected_log" "gh actor log"
 assert_no_mutations
 
 # The reporter prints non-empty captured output and does not die on its own
