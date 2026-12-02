@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-02 (count factory:merge in the build in-flight cap)
+
+### Fixed
+
+- `count_open_in_flight()` in `scripts/watcher/watch.sh` and `scripts/watcher/watch.new.sh` counts an open issue labelled `factory:merge` together with `factory:building`, `factory:gate`, and `factory:review`. Each issue counts once, summed over the watcher's repos. A closed issue, or an open issue with another `factory:*` label, is not counted. When that count reaches `max_issues_in_flight`, only a new build claim stops, and the skip log shows the count split by label (`building N, gate N, review N, merge N`). Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or an unset key still means no cap. `scripts/watcher/README.md` documents the key. The value stays in the local budget file and is not committed. New `scripts/test-watcher-in-flight.sh` (#556).
+
 ## 2026-12-02 (time to first human review)
 
 ### Added
