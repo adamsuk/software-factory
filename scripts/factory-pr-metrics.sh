@@ -17,12 +17,19 @@
 # (createdAt from --since inclusive to --until exclusive). Start is when the
 # pull request was opened. The first human event is the earliest review
 # (submittedAt) or issue comment (createdAt) by a non-bot user, at or after
-# open. A user is a bot when GitHub marks them as a bot (author.is_bot is
-# true, author.__typename is Bot, or author.type is Bot) or their login ends
-# with [bot], including coderabbitai[bot], software-factory-line[bot],
-# dependabot[bot], and GitHub Apps. Human reviews and human issue comments
-# both count. Pull requests with no human review or comment are omitted from
-# the median and counted separately. The median is hours to one decimal place.
+# open. A user is a bot when any of these hold: GitHub marks them as a bot
+# (author.is_bot is true, author.__typename is Bot, or author.type is Bot);
+# their login ends with [bot], including coderabbitai[bot],
+# software-factory-line[bot], dependabot[bot], github-actions[bot], and other
+# GitHub Apps; or the login, compared case-insensitively, is one of the bare
+# known-bot names coderabbitai, dependabot, github-actions, and
+# software-factory-line (with or without a [bot] suffix; the suffix form is
+# already covered by the [bot] rule). gh pr list returns those authors as
+# {"login": "coderabbitai"} with no is_bot field and no [bot] suffix. That
+# shape is still a bot. is_bot false does not make a [bot] login or a known
+# bare login human. Human reviews and human issue comments both count. Pull
+# requests with no human review or comment are omitted from the median and
+# counted separately. The median is hours to one decimal place.
 set -euo pipefail
 
 export LC_ALL=C
@@ -166,8 +173,18 @@ def in_window(instant):
     return instant is not None and since_dt <= instant < until_dt
 
 
+# Bare logins gh pr list returns with no is_bot field and no [bot] suffix.
+KNOWN_BOT_LOGINS = {
+    "coderabbitai",
+    "dependabot",
+    "github-actions",
+    "software-factory-line",
+}
+
+
 def author_is_bot(author):
-    # Missing authors are not human. is_bot false does not override a [bot] login.
+    # Missing authors are not human. is_bot false does not override a [bot]
+    # login or a bare known-bot login (compared case-insensitively).
     if not isinstance(author, dict):
         return True
     if author.get("is_bot") is True:
@@ -178,6 +195,8 @@ def author_is_bot(author):
         return True
     login = author.get("login")
     if isinstance(login, str) and login.endswith("[bot]"):
+        return True
+    if isinstance(login, str) and login.lower() in KNOWN_BOT_LOGINS:
         return True
     if not isinstance(login, str) or login == "":
         return True

@@ -1175,6 +1175,239 @@ append_open_call "$expected_log" "$default_repo"
 assert_same "$log" "$expected_log" "gh log"
 assert_no_mutations
 
+# `gh pr list` comment authors are only {"login": "coderabbitai"}: no is_bot
+# and no [bot] suffix. A comment seconds after open must not count. The later
+# human review is the first event. A pull request whose only event is that
+# comment is omitted. CodeRabbitAI (different case, still no is_bot) is the
+# same bot. Median of 4.0h and 8.0h is 6.0h. This fails if the bare login is
+# human: the median collapses toward 0.0h.
+tname=ttfr-bare-coderabbitai
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 21,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-coderabbitai",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T04:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai"},
+                "createdAt": "2026-10-21T00:00:05Z",
+            },
+        ],
+    },
+    {
+        "number": 22,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-coderabbitai-only",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai"},
+                "createdAt": "2026-10-22T00:00:03Z",
+            },
+        ],
+    },
+    {
+        "number": 23,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-coderabbitai-case",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T08:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "CodeRabbitAI"},
+                "createdAt": "2026-10-23T00:00:05Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+# Two in-window human reviews. The bot-only pull request adds none.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 6.0 2 1
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Bare dependabot, no is_bot and no [bot] suffix. Comment at +4s must not
+# count. The later human comment is first (2.5h, not 0.0h).
+tname=ttfr-bare-dependabot
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 24,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-dependabot",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "dependabot"},
+                "createdAt": "2026-10-22T00:00:04Z",
+            },
+            {
+                "author": {"login": "pat", "is_bot": False},
+                "createdAt": "2026-10-22T02:30:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 2.5 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Bare github-actions, no is_bot and no [bot] suffix. Comment at +6s must not
+# count. The later human review is first (6.0h, not 0.0h).
+tname=ttfr-bare-github-actions
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 25,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-github-actions",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T06:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "github-actions"},
+                "createdAt": "2026-10-23T00:00:06Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 6.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Bare software-factory-line, no is_bot and no [bot] suffix. Comment at +8s
+# must not count. The later human comment is first (3.0h, not 0.0h).
+tname=ttfr-bare-software-factory-line
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 26,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-software-factory-line",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-24T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "software-factory-line"},
+                "createdAt": "2026-10-24T00:00:08Z",
+            },
+            {
+                "author": {"login": "pat", "is_bot": False},
+                "createdAt": "2026-10-24T03:00:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 3.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
 # The reporter prints non-empty captured output and does not die on its own
 # printf. Drive fail() directly in a subshell with known captured content.
 tname=reporter-survives-output
