@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/pr-status.sh` prints `waiting=<hours>` for an open, non-draft pull request whose checks are green and that has no human review or issue comment yet. The verdict is `waiting-human` when that unrounded wait is over the threshold. The threshold is 24 hours, or `FACTORY_REVIEW_WAIT_HOURS` when that is set. The clock is the current UTC time, or `FACTORY_REVIEW_WAIT_NOW` when that is set. Drafts and pull requests whose checks are not green are not flagged. Bot-only activity (CodeRabbit, github-actions, dependabot, software-factory-line, and the same other bot marks) is still waiting. The check lives in its own function.
 - Bot classification is one module, `scripts/author_is_bot.py`, imported by both scripts, so the two cannot keep different lists. The metrics workflow is unchanged: it already prints the script's stdout, so the new rows appear in the weekly snapshot without a workflow edit (#557).
 
+## 2026-12-02 (count factory:merge in the build in-flight cap)
+
+### Fixed
+
+- `count_open_in_flight()` in `scripts/watcher/watch.sh` and `scripts/watcher/watch.new.sh` counts an open issue labelled `factory:merge` together with `factory:building`, `factory:gate`, and `factory:review`. Each issue counts once, summed over the watcher's repos. A closed issue, or an open issue with another `factory:*` label, is not counted. When that count reaches `max_issues_in_flight`, only a new build claim stops, and the skip log shows the count split by label (`building N, gate N, review N, merge N`). Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or an unset key still means no cap. `scripts/watcher/README.md` documents the key. The value stays in the local budget file and is not committed. New `scripts/test-watcher-in-flight.sh` (#556).
+
 ## 2026-12-02 (time to first human review)
 
 ### Added
