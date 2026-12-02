@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-02 (short label dwell in weekly metrics)
+
+### Fixed
+
+- `scripts/factory-label-metrics.sh` reports median label dwell. "median lead time hours" stays rounded half away from zero to 0.1h, so a stay under about 3 minutes still prints 0.0. The table now also has "median lead time minutes", the same median rounded the same way to one decimal minute, so a 60 second `factory:review` stay prints 1.0. The script header states that the figure is unlabeled time minus the latest matching labeled time on that issue, and how the hour rounding works. Existing hour-column assertions are unchanged; the label-metrics tests add the minutes fixture and one new ~60s case (#552).
+
 ## 2026-11-28 (stations never post with a person's GitHub token)
 
 ### Security
