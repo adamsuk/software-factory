@@ -3,6 +3,36 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-02 (short label dwell in weekly metrics)
+
+### Fixed
+
+- `scripts/factory-label-metrics.sh` reports median label dwell. "median lead time hours" stays rounded half away from zero to 0.1h, so a stay under about 3 minutes still prints 0.0. The table now also has "median lead time minutes", the same median rounded the same way to one decimal minute, so a 60 second `factory:review` stay prints 1.0. The script header states that the figure is unlabeled time minus the latest matching labeled time on that issue, and how the hour rounding works. Existing hour-column assertions are unchanged; the label-metrics tests add the minutes fixture and one new ~60s case (#552).
+
+## 2026-11-28 (stations never post with a person's GitHub token)
+
+### Security
+
+- `scripts/station-run.sh` exits 9 before starting a container when `GH_TOKEN` is not a GitHub App installation token (`ghs_...`). Before, it forwarded any `GH_TOKEN` the caller exported, so a station run with the maintainer's own token posted every comment, label and PR as the maintainer, with their full access. The watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) forwards `GH_TOKEN` to the foreman, dependabot-triage and plan jobs only when it is an installation token, even with the App configured. New cases in `scripts/test-station-run.sh` and `scripts/test-watcher-provider.sh`; the existing fixtures' fake token now has the `ghs_` prefix, and no existing assertion changed (#210).
+
+## 2026-11-26 (watcher plan call site on the provider seam)
+
+### Changed
+
+- The watcher's `plan` call site (`scripts/watcher/watch.sh`, `watch.new.sh`) runs the adapter for `FACTORY_PROVIDER` instead of always calling grok, with the same container, mounts and no-host-gh rules as the other call sites. The adapter is the one in the plan clone's own `adapters/` (the clone is the home repo), and the role is `foreman`, the write-capable planning role, not `intake`. When the GitHub App is configured the bot token is forwarded by name to the plan container for any provider, because the plan prompt files issues with `gh`. FACTORY_PROVIDER unset or `grok` keeps the grok command line unchanged. New cases in `scripts/test-watcher-provider.sh` (#404, part of #400).
+
+## 2026-11-25 (provider-neutral budget and ledger names)
+
+### Changed
+
+- The watcher budget reads `max_build_runs_per_week` and `max_build_runs_per_day`, and the ledger header names the column `sessions`. The old `max_grok_build_runs_per_week`, `max_grok_build_runs_per_day` and `grok_sessions` still work as fallbacks, so existing budget and ledger files keep working. `scripts/factory-delivery-metrics.sh` reads a ledger with either header (#389).
+
+## 2026-11-25 (Grok-free smoke test)
+
+### Added
+
+- `adapters/stub/run.sh` is a stub provider that starts no model CLI and makes one fixed, valid output per role (intake writes a brief, builder writes `stub-provider-change.txt`). `scripts/test-provider-smoke.sh` runs intake and a build for a fixture work order with `FACTORY_PROVIDER=stub`, no `grok` on `PATH`, and `gh`, `curl` and `wget` stubbed to fail, so the provider-agnostic design (#386) cannot regress unnoticed. The suite fails if the adapter is removed or makes no change. `lint.yml` picks it up through its `scripts/test-*.sh` glob; adding it to `agents.test_command` needs the maintainer (#391).
+
 ## 2026-11-23 (enrol viva and viva-skills)
 
 ### Changed
