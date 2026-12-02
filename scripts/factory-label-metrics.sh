@@ -9,6 +9,21 @@
 # Exit 7: a gh command failed, or the issue list has 200 objects. No stdout.
 # On success the only gh calls are `gh issue list` and one `gh api` events
 # request per returned issue. A full page of 200 is not followed by events calls.
+#
+# "median lead time hours" is label dwell for that station. It is not
+# time-to-merge and not time-to-first-review. Waiting to merge is the
+# factory:merge row's own dwell.
+# For each unlabeled event inside the window, dwell is that event's time
+# minus the latest labeled time for the same label on the same issue at or
+# before it. A labeled event before --since still matches. An unlabeled
+# event at --until does not (the window is exclusive). An unlabeled event
+# with no matching labeled event counts as out and adds no dwell. Events
+# on different issues never match.
+# The median of those whole-second dwells is rounded half away from zero
+# to one decimal hour. A stay under 180 seconds, about 3 minutes, prints
+# 0.0 in that column. "median lead time minutes" is the same median rounded
+# the same way to one decimal minute, so a 60 second stay prints 0.0 hours
+# and 1.0 minutes.
 set -euo pipefail
 
 export TZ=UTC
@@ -66,35 +81,48 @@ latest_at_or_before() {
   printf '%s' "$best"
 }
 
-# Median of whole-second durations in $1, rounded half away from zero to
-# one decimal hour. No durations prints n/a.
-format_median() {
+# Set by load_median. Read by format_median_unit.
+median_num=0
+median_parts=1
+
+# Median of the whole-second dwells in $1.
+# Odd counts use the middle value over 1. Even counts use the sum of the
+# two middle values over 2. Sets median_num and median_parts.
+# Returns 1 when the file has no dwell. A sort failure exits 7.
+load_median() {
   local file=$1
-  local n num den tenths a b sorted
+  local n sorted
   local -a vals
-  vals=()
+  median_num=0
+  median_parts=1
   if [[ ! -s "$file" ]]; then
-    printf 'n/a'
-    return 0
+    return 1
   fi
   sorted=$(sort -n "$file") || die_data
   mapfile -t vals <<< "$sorted"
   n=${#vals[@]}
   if (( n == 0 )); then
-    printf 'n/a'
-    return 0
+    return 1
   fi
   if (( n % 2 == 1 )); then
-    num=${vals[$((n / 2))]}
-    den=3600
+    median_num=${vals[$((n / 2))]}
+    median_parts=1
   else
-    a=${vals[$((n / 2 - 1))]}
-    b=${vals[$((n / 2))]}
-    num=$((a + b))
-    den=7200
+    median_num=$(( vals[$((n / 2 - 1))] + vals[$((n / 2))] ))
+    median_parts=2
   fi
-  # tenths = round_half_away_from_zero(num / den * 10)
-  tenths=$(( (num * 10 + den / 2) / den ))
+  return 0
+}
+
+# One decimal of median_num/median_parts seconds, in units of $1 seconds,
+# rounded half away from zero. 3600 is hours. 60 is minutes.
+# Hours stay the previous formula: den is 3600 or 7200, and
+# tenths = (median_num * 10 + den / 2) / den.
+format_median_unit() {
+  local unit=$1
+  local den tenths
+  den=$((median_parts * unit))
+  tenths=$(( (median_num * 10 + den / 2) / den ))
   printf '%d.%d' $((tenths / 10)) $((tenths % 10))
 }
 
@@ -236,9 +264,16 @@ printf 'repo: %s\n' "$repo"
 printf 'since: %s\n' "$since"
 printf 'until: %s\n' "$until"
 printf '\n'
-printf '| station | in | out | median lead time hours |\n'
-printf '| --- | --- | --- | --- |\n'
+printf '| station | in | out | median lead time hours | median lead time minutes |\n'
+printf '| --- | --- | --- | --- | --- |\n'
 for i in "${!labels[@]}"; do
-  printf '| %s | %s | %s | %s |\n' \
-    "${labels[i]}" "${in_n[i]}" "${out_n[i]}" "$(format_median "$work/dur_$i")"
+  if load_median "$work/dur_$i"; then
+    hours=$(format_median_unit 3600)
+    minutes=$(format_median_unit 60)
+  else
+    hours=n/a
+    minutes=n/a
+  fi
+  printf '| %s | %s | %s | %s | %s |\n' \
+    "${labels[i]}" "${in_n[i]}" "${out_n[i]}" "$hours" "$minutes"
 done

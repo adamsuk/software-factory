@@ -140,7 +140,7 @@ STATIONS=(
   factory:done
   factory:blocked
 )
-declare -a exp_in exp_out exp_med
+declare -a exp_in exp_out exp_med exp_min
 
 reset_expected() {
   local i
@@ -148,6 +148,7 @@ reset_expected() {
     exp_in[i]=0
     exp_out[i]=0
     exp_med[i]=n/a
+    exp_min[i]=n/a
   done
 }
 
@@ -165,6 +166,19 @@ set_cell() {
   fail "unknown station $name"
 }
 
+# Minutes column of the expected document. Hour cells stay on set_cell.
+set_minutes() {
+  local name=$1 minutes=$2
+  local i
+  for i in "${!STATIONS[@]}"; do
+    if [[ "${STATIONS[i]}" == "$name" ]]; then
+      exp_min[i]=$minutes
+      return 0
+    fi
+  done
+  fail "unknown station $name"
+}
+
 write_doc() {
   local dest=$1 repo=$2 since=$3 until=$4
   local i
@@ -174,11 +188,11 @@ write_doc() {
     printf 'since: %s\n' "$since"
     printf 'until: %s\n' "$until"
     printf '\n'
-    printf '| station | in | out | median lead time hours |\n'
-    printf '| --- | --- | --- | --- |\n'
+    printf '| station | in | out | median lead time hours | median lead time minutes |\n'
+    printf '| --- | --- | --- | --- | --- |\n'
     for i in "${!STATIONS[@]}"; do
-      printf '| %s | %s | %s | %s |\n' \
-        "${STATIONS[i]}" "${exp_in[i]}" "${exp_out[i]}" "${exp_med[i]}"
+      printf '| %s | %s | %s | %s | %s |\n' \
+        "${STATIONS[i]}" "${exp_in[i]}" "${exp_out[i]}" "${exp_med[i]}" "${exp_min[i]}"
     done
   } > "$dest"
 }
@@ -268,17 +282,17 @@ repo: acme/software-factory
 since: 2026-10-20
 until: 2026-10-27
 
-| station | in | out | median lead time hours |
-| --- | --- | --- | --- |
-| factory:triage | 0 | 0 | n/a |
-| factory:ready | 0 | 0 | n/a |
-| factory:building | 0 | 0 | n/a |
-| factory:gate | 0 | 0 | n/a |
-| factory:review | 0 | 0 | n/a |
-| factory:merge | 0 | 0 | n/a |
-| factory:release | 0 | 0 | n/a |
-| factory:done | 0 | 0 | n/a |
-| factory:blocked | 0 | 0 | n/a |
+| station | in | out | median lead time hours | median lead time minutes |
+| --- | --- | --- | --- | --- |
+| factory:triage | 0 | 0 | n/a | n/a |
+| factory:ready | 0 | 0 | n/a | n/a |
+| factory:building | 0 | 0 | n/a | n/a |
+| factory:gate | 0 | 0 | n/a | n/a |
+| factory:review | 0 | 0 | n/a | n/a |
+| factory:merge | 0 | 0 | n/a | n/a |
+| factory:release | 0 | 0 | n/a | n/a |
+| factory:done | 0 | 0 | n/a | n/a |
+| factory:blocked | 0 | 0 | n/a | n/a |
 EOF
 write_doc "$ROOT/generated-zero.md" acme/software-factory 2026-10-20 2026-10-27
 if ! cmp -s "$ROOT/zero.md" "$ROOT/generated-zero.md"; then
@@ -328,6 +342,7 @@ put_events 8 << 'EOF'
 ]
 EOF
 set_cell factory:building 2 2 3.0
+set_minutes factory:building 180.0
 default_run
 finish_ok
 assert_row '| factory:building | 2 | 2 | 3.0 |'
@@ -363,6 +378,7 @@ put_events 7 << 'EOF'
 ]
 EOF
 set_cell factory:ready 0 1 48.0
+set_minutes factory:ready 2880.0
 default_run
 finish_ok
 assert_row '| factory:ready | 0 | 1 | 48.0 |'
@@ -431,6 +447,7 @@ put_events 4 << 'EOF'
 ]
 EOF
 set_cell factory:blocked 1 1 1.3
+set_minutes factory:blocked 75.0
 default_run
 finish_ok
 assert_row '| factory:blocked | 1 | 1 | 1.3 |'
@@ -469,6 +486,7 @@ put_events 4 << 'EOF'
 ]
 EOF
 set_cell factory:release 2 2 1.3
+set_minutes factory:release 75.0
 default_run
 finish_ok
 
@@ -510,6 +528,7 @@ put_events 4 << 'EOF'
 ]
 EOF
 set_cell factory:gate 3 3 2.0
+set_minutes factory:gate 120.0
 default_run
 finish_ok
 
@@ -541,6 +560,7 @@ put_events 4 << 'EOF'
 ]
 EOF
 set_cell factory:gate 2 2 2.0
+set_minutes factory:gate 120.0
 default_run
 finish_ok
 
@@ -562,6 +582,7 @@ put_events 4 << 'EOF'
 ]
 EOF
 set_cell factory:building 1 1 2.0
+set_minutes factory:building 120.0
 default_run
 finish_ok
 
@@ -643,6 +664,7 @@ put_events 4 << 'EOF'
 ]
 EOF
 set_cell factory:triage 1 1 2.0
+set_minutes factory:triage 120.0
 default_run
 finish_ok
 
@@ -672,6 +694,32 @@ default_run
 assert_status 7
 assert_empty_stdout
 assert_empty_stderr
+
+# --- a ~60s factory:review dwell is 0.0 hours and 1.0 minutes ---------------
+# 10:00:00Z to 10:01:00Z is 60 seconds. That is under the 0.1 hour step, so
+# the hours column stays 0.0. The minutes column must show 1.0. An hours-only
+# row does not contain this line, so the case fails without the new figure.
+begin short-review-dwell
+list_json '[{"number":4}]'
+put_events 4 << 'EOF'
+[
+  {
+    "event": "labeled",
+    "created_at": "2026-10-21T10:00:00Z",
+    "label": {"name": "factory:review"}
+  },
+  {
+    "event": "unlabeled",
+    "created_at": "2026-10-21T10:01:00Z",
+    "label": {"name": "factory:review"}
+  }
+]
+EOF
+set_cell factory:review 1 1 0.0
+set_minutes factory:review 1.0
+default_run
+finish_ok
+assert_row '| factory:review | 1 | 1 | 0.0 | 1.0 |'
 
 # --- usage ---------------------------------------------------------------------
 expect_usage() {
