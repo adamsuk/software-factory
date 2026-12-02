@@ -12,6 +12,17 @@
 # Station 08 matches two whole-line shapes: `api_equiv_usd:` then a
 # non-negative number with at most two decimal places, and `attempt:` then
 # `1`, `2`, or `3`.
+#
+# Time to first human review is for pull requests opened in the window
+# (createdAt from --since inclusive to --until exclusive). Start is when the
+# pull request was opened. The first human event is the earliest review
+# (submittedAt) or issue comment (createdAt) by a non-bot user, at or after
+# open. A user is a bot when GitHub marks them as a bot (author.is_bot is
+# true, author.__typename is Bot, or author.type is Bot) or their login ends
+# with [bot], including coderabbitai[bot], software-factory-line[bot],
+# dependabot[bot], and GitHub Apps. Human reviews and human issue comments
+# both count. Pull requests with no human review or comment are omitted from
+# the median and counted separately. The median is hours to one decimal place.
 set -euo pipefail
 
 export LC_ALL=C
@@ -86,7 +97,7 @@ if ! gh pr list \
   --state all \
   --limit 200 \
   --search "updated:>=${since}" \
-  --json number,body,state,headRefName,updatedAt,reviews \
+  --json number,body,state,headRefName,updatedAt,reviews,createdAt,comments \
   >"$all_file" 2>/dev/null; then
   exit 7
 fi
@@ -109,6 +120,7 @@ import json
 import re
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
 all_path, open_path, repo, since, until = sys.argv[1:6]
 
@@ -152,6 +164,77 @@ def parse_instant(value):
 
 def in_window(instant):
     return instant is not None and since_dt <= instant < until_dt
+
+
+def author_is_bot(author):
+    # Missing authors are not human. is_bot false does not override a [bot] login.
+    if not isinstance(author, dict):
+        return True
+    if author.get("is_bot") is True:
+        return True
+    if author.get("__typename") == "Bot":
+        return True
+    if author.get("type") == "Bot":
+        return True
+    login = author.get("login")
+    if isinstance(login, str) and login.endswith("[bot]"):
+        return True
+    if not isinstance(login, str) or login == "":
+        return True
+    return False
+
+
+def first_human_at(pr, opened):
+    best = None
+
+    def consider(instant):
+        nonlocal best
+        if instant is None or instant < opened:
+            return
+        if best is None or instant < best:
+            best = instant
+
+    reviews = pr.get("reviews")
+    if isinstance(reviews, list):
+        for review in reviews:
+            if not isinstance(review, dict):
+                continue
+            if author_is_bot(review.get("author")):
+                continue
+            consider(parse_instant(review.get("submittedAt")))
+    comments = pr.get("comments")
+    if isinstance(comments, list):
+        for comment in comments:
+            if not isinstance(comment, dict):
+                continue
+            if author_is_bot(comment.get("author")):
+                continue
+            consider(parse_instant(comment.get("createdAt")))
+    return best
+
+
+def seconds_between(start, end):
+    delta = end - start
+    micros = (
+        delta.days * 86400 * 1_000_000
+        + delta.seconds * 1_000_000
+        + delta.microseconds
+    )
+    return Decimal(micros) / Decimal(1_000_000)
+
+
+def format_median_hours(samples):
+    if not samples:
+        return "n/a"
+    ordered = sorted(samples)
+    count = len(ordered)
+    if count % 2 == 1:
+        mid = ordered[count // 2]
+    else:
+        mid = (ordered[count // 2 - 1] + ordered[count // 2]) / Decimal(2)
+    hours = mid / Decimal(3600)
+    rounded = hours.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.1f}"
 
 
 def iter_lines(body):
@@ -238,6 +321,20 @@ def main():
         if isinstance(name, str) and name.startswith("factory/"):
             open_agent += 1
 
+    ttfr_seconds = []
+    ttfr_omitted = 0
+    for pr in kept_source:
+        if not isinstance(pr, dict):
+            continue
+        opened = parse_instant(pr.get("createdAt"))
+        if not in_window(opened):
+            continue
+        first = first_human_at(pr, opened)
+        if first is None:
+            ttfr_omitted += 1
+            continue
+        ttfr_seconds.append(seconds_between(opened, first))
+
     if scored == 0:
         first_green = "n/a"
     else:
@@ -256,6 +353,9 @@ def main():
         f"| fix attempts | {fix_attempts} |\n"
         f"| review rounds | {review_rounds} |\n"
         f"| open agent prs | {open_agent} |\n"
+        f"| time to first human review hours | {format_median_hours(ttfr_seconds)} |\n"
+        f"| time to first human review sample | {len(ttfr_seconds)} |\n"
+        f"| time to first human review omitted | {ttfr_omitted} |\n"
     )
 
 

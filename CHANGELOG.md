@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-02 (time to first human review)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds time to first human review to the weekly snapshot for pull requests opened in the UTC window. The median is hours from open to the first review or issue comment by a non-bot user, with the sample size and how many pull requests were omitted because they had no human review or comment. A user is a bot when GitHub marks them as a bot or their login ends with `[bot]` (`coderabbitai[bot]`, `software-factory-line[bot]`, `dependabot[bot]`, and GitHub Apps). The metrics workflow is unchanged. New cases in `scripts/test-factory-pr-metrics.sh` (#553).
+
 ## 2026-11-28 (stations never post with a person's GitHub token)
 
 ### Security

@@ -173,6 +173,11 @@ write_report() {
   local fix=$7
   local rounds=$8
   local open_n=$9
+  # Existing callers omit these. Their fixtures have no createdAt, so the
+  # opened-in-window cohort is empty: median n/a, sample 0, omitted 0.
+  local median=${10:-n/a}
+  local sample=${11:-0}
+  local omitted=${12:-0}
   {
     printf '%s\n' "# Factory pull request metrics"
     printf '%s\n' "repo: ${repo_name}"
@@ -186,6 +191,9 @@ write_report() {
     printf '%s\n' "| fix attempts | ${fix} |"
     printf '%s\n' "| review rounds | ${rounds} |"
     printf '%s\n' "| open agent prs | ${open_n} |"
+    printf '%s\n' "| time to first human review hours | ${median} |"
+    printf '%s\n' "| time to first human review sample | ${sample} |"
+    printf '%s\n' "| time to first human review omitted | ${omitted} |"
   } > "$dest"
 }
 
@@ -205,7 +213,7 @@ write_all_call() {
     printf '%s\n' --search
     printf '%s\n' "updated:>=${since_day}"
     printf '%s\n' --json
-    printf '%s\n' number,body,state,headRefName,updatedAt,reviews
+    printf '%s\n' number,body,state,headRefName,updatedAt,reviews,createdAt,comments
     printf '%s\n' ---
   } > "$dest"
 }
@@ -716,6 +724,456 @@ assert_same "$stdout_file" "$expected_file" stdout
 write_all_call "$expected_log" "$default_repo" "$default_since"
 append_open_call "$expected_log" "$default_repo"
 assert_same "$log" "$expected_log" "gh log"
+
+# --- time to first human review --------------------------------------------
+# Cohort is pull requests opened in the window. Start is createdAt. The first
+# human event is the earliest review or issue comment by a non-bot user.
+# These cases fail if the metric is missing or bots count as human.
+
+# Human review, 3.0h. A later human comment must not replace it. A pull
+# request opened before the window must stay out of the sample. Login "robot"
+# is human: the [bot] check is a suffix, and is_bot false is not itself a mark.
+tname=ttfr-human-review
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 1,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/human-review",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "robot", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T03:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "robot", "is_bot": False},
+                "createdAt": "2026-10-21T05:00:00Z",
+            },
+        ],
+    },
+    {
+        "number": 2,
+        "body": "",
+        "createdAt": "2026-10-19T00:00:00Z",
+        "updatedAt": "2026-10-21T08:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-19T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+# One in-window APPROVED review. The earlier pull request's review is before since.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 3.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Human issue comment and no review, 2.5h. The earlier bot comment is not first.
+tname=ttfr-human-comment
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 3,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/human-comment",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai[bot]", "is_bot": False},
+                "createdAt": "2026-10-22T00:30:00Z",
+            },
+            {
+                "author": {"login": "pat", "is_bot": False},
+                "createdAt": "2026-10-22T02:30:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 2.5 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Only bot reviews and comments. Omitted from the median, counted on its own.
+# Review rounds still count the bot reviews; that metric is unchanged.
+tname=ttfr-only-bot
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 4,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/only-bot",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "dependabot[bot]", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T02:00:00Z",
+            },
+            {
+                "author": {"login": "coderabbitai[bot]"},
+                "state": "COMMENTED",
+                "submittedAt": "2026-10-23T03:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "software-factory-line[bot]"},
+                "createdAt": "2026-10-23T01:00:00Z",
+            },
+            {
+                "author": {"login": "renovate", "is_bot": True},
+                "createdAt": "2026-10-23T01:30:00Z",
+            },
+            {
+                "author": {"login": "octoapp", "__typename": "Bot"},
+                "createdAt": "2026-10-23T04:00:00Z",
+            },
+            {
+                "author": {"login": "github-app", "type": "Bot"},
+                "createdAt": "2026-10-23T05:00:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 n/a 0 1
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# A bot comment and a bot review are earlier than the human review. The hours
+# are to the human review (8.0), not to coderabbitai[bot] at 0.5h or any later bot.
+tname=ttfr-bot-not-first
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 5,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bot-then-human",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-24T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "dependabot[bot]", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-24T02:00:00Z",
+            },
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "COMMENTED",
+                "submittedAt": "2026-10-24T08:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "software-factory-line[bot]"},
+                "createdAt": "2026-10-24T00:30:00Z",
+            },
+            {
+                "author": {"login": "coderabbitai[bot]", "is_bot": False},
+                "createdAt": "2026-10-24T01:00:00Z",
+            },
+            {
+                "author": {"login": "renovate", "is_bot": True},
+                "createdAt": "2026-10-24T01:30:00Z",
+            },
+            {
+                "author": {"login": "octoapp", "__typename": "Bot"},
+                "createdAt": "2026-10-24T03:00:00Z",
+            },
+            {
+                "author": {"login": "github-app", "type": "Bot"},
+                "createdAt": "2026-10-24T04:00:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 8.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# 1h15m is 1.25 hours, which rounds half up to one decimal place: 1.3.
+tname=ttfr-round-half-up
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 6,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00+00:00",
+        "updatedAt": "2026-10-21T02:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:15:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 1.3 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Median of 1.0, 2.0, 6.0 and 10.0 is 4.0. Omitted: bot-only, a human review
+# timestamped before open, and a pull request whose review and comment fields
+# are not lists. Opened before the window, and opened at --until, stay out.
+# Opened at --since counts. Opened in the window with updatedAt after --until
+# still counts here, and does not count as a review round.
+tname=ttfr-median
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 10,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 11,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "pat"},
+                "createdAt": "2026-10-22T02:00:00Z",
+            },
+        ],
+    },
+    {
+        "number": 12,
+        "body": "",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "dependabot[bot]"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T01:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai[bot]"},
+                "createdAt": "2026-10-23T00:30:00Z",
+            },
+        ],
+    },
+    {
+        "number": 13,
+        "body": "",
+        "createdAt": "2026-10-19T00:00:00Z",
+        "updatedAt": "2026-10-21T08:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-19T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 14,
+        "body": "",
+        "createdAt": "2026-10-27T00:00:00Z",
+        "updatedAt": "2026-10-26T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-19T02:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 15,
+        "body": "",
+        "createdAt": "2026-10-20T00:00:00Z",
+        "updatedAt": "2026-10-20T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-20T06:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 16,
+        "body": "",
+        "createdAt": "2026-10-26T00:00:00Z",
+        "updatedAt": "2026-10-28T00:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-26T10:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 17,
+        "body": "",
+        "createdAt": "2026-10-25T10:00:00Z",
+        "updatedAt": "2026-10-25T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-25T09:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 18,
+        "body": "",
+        "createdAt": "2026-10-25T00:00:00Z",
+        "updatedAt": "2026-10-25T01:00:00Z",
+        "reviews": "nope",
+        "comments": None,
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+# Review rounds: #10, #12, #15, and #17 (updated in the window, submitted in
+# the window). #16 is updated after --until, so its review is not a round.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 4 0 4.0 4 3
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
 
 # The reporter prints non-empty captured output and does not die on its own
 # printf. Drive fail() directly in a subshell with known captured content.
