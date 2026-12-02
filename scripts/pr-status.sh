@@ -21,7 +21,8 @@
 #   <repo>#<number> author=<login> head=<short sha> \
 #     checks=<green|pending|none|failing(name,name,...)> \
 #     reviews=<login:STATE,...|-> threads=<n> \
-#     verdict=<failing-ci|open-threads|changes-requested|pending|needs-review|ready>
+#     verdict=<failing-ci|open-threads|changes-requested|pending|needs-review|ready> \
+#     tier=<low|medium|high>
 #
 # checks is classified from `gh pr checks` against the pull request base
 # branch's `required_checks` list in `.github/factory.yml` (read the same
@@ -63,14 +64,31 @@
 # thread or a different reviewer's change request, because threads and
 # per-reviewer state are both counted independently.
 #
+# tier is advisory ordering only. It never merges, never labels
+# factory:merge, and never skips review. A person still approves every
+# pull request. The tier is computed from the factory's own checkout of
+# the default branch, not from files in the pull request: scripts/risk-tier.sh
+# beside this script classifies the changed paths, and that copy is the
+# one in this checkout. The pull request only supplies the path list.
+# agents.merge is not read or changed. Changed paths come from the compare
+# API (repos/{repo}/compare/{base}...{head}), which includes a rename's
+# previous name; both names are passed to the classifier. GitHub returns
+# at most 300 files there, so a list of 300, or a missing files array, is
+# high: a path past the cap must not lower the tier. When the pull request
+# payload has no base ref, the paginated pulls files API is the fallback.
+# It has the same previous-name field. An empty file list is medium.
+#
 # Exit 2: a repo argument is not owner/name shaped. No gh call, no stdout.
 # Exit 7: a gh read failed, or returned something other than the expected
 # JSON. Lines for pull requests already processed may already be on stdout.
 # The only gh calls are read-only: `gh pr list`, `gh pr checks`,
 # `gh api -H ... contents/.github/factory.yml` (best-effort, it never exits
 # 7: a confirmed-missing file falls back to judging every check, any other
-# failed read reports pending instead), and `gh api graphql` (reviews and
-# reviewThreads queries only).
+# failed read reports pending instead), `gh api graphql` (reviews and
+# reviewThreads queries only), and one changed-file read per pull request
+# (`gh api repos/.../compare/...` or, with no base ref,
+# `gh api --paginate repos/.../pulls/.../files`). A failed changed-file
+# read exits 7. It never labels factory:merge.
 set -euo pipefail
 
 export LC_ALL=C
@@ -294,6 +312,114 @@ for item in checks:
 ' 2> /dev/null || true
 }
 
+# --- risk tier --------------------------------------------------------------
+# Own functions so this block can merge beside other edits to the pull
+# request loop and the status-line classifier (#534, #557). The loop calls
+# record_pr_tier once. emit_with_tiers appends tier= after the line is built.
+# The classifier is scripts/risk-tier.sh beside this file, never a copy
+# taken from the pull request.
+
+risk_tier_sh=${BASH_SOURCE[0]%/*}/risk-tier.sh
+
+# shellcheck disable=SC2016
+compare_files_filter='
+  if (.files | type) != "array" or (.files | length) >= 300 then
+    "#TIER truncated"
+  else
+    .files[] | [.filename, (.previous_filename // "")] | @tsv
+  end
+'
+
+# shellcheck disable=SC2016
+pull_files_filter='.[] | [.filename, (.previous_filename // "")] | @tsv'
+
+url_encode() {
+  python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+}
+
+# Compare file list as TSV (filename, previous filename). A truncated list
+# is the single line "#TIER truncated".
+fetch_compare_files() {
+  local repo=$1 base=$2 head=$3 base_q head_q
+  base_q=$(url_encode "$base") || return 1
+  head_q=$(url_encode "$head") || return 1
+  gh api "repos/${repo}/compare/${base_q}...${head_q}" --jq "$compare_files_filter"
+}
+
+# Paginated pulls file list, same two columns, for a payload with no base ref.
+fetch_pull_files() {
+  local repo=$1 number=$2
+  gh api --paginate "repos/${repo}/pulls/${number}/files" --jq "$pull_files_filter"
+}
+
+# Print low|medium|high for a TSV file of name and previous name. Both
+# names are passed for a rename. Returns non-zero when the classifier
+# does not print one tier word.
+tier_from_tsv() {
+  local file=$1 name prev first nul tier
+  if [[ -s "$file" ]]; then
+    IFS= read -r first < "$file" || true
+    if [[ "$first" == "#TIER truncated" ]]; then
+      printf 'high\n'
+      return 0
+    fi
+  fi
+  nul=$(mktemp "${tmp}/tier-nul.XXXXXX") || return 1
+  while IFS=$'\t' read -r name prev || [[ -n "${name:-}${prev:-}" ]]; do
+    [[ -n "$name" ]] && printf '%s\0' "$name" >> "$nul"
+    if [[ -n "$prev" && "$prev" != "$name" ]]; then
+      printf '%s\0' "$prev" >> "$nul"
+    fi
+  done < "$file"
+  tier=$("$risk_tier_sh" < "$nul") || {
+    rm -f "$nul"
+    return 1
+  }
+  rm -f "$nul"
+  case "$tier" in
+    low|medium|high) printf '%s\n' "$tier" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Cache the tier for one pull request under $tmp. Returns non-zero when
+# the changed-file read fails.
+record_pr_tier() {
+  local repo=$1 number=$2 base=$3 head=$4
+  local key dest tsv tier
+  key=${repo//\//__}
+  dest="$tmp/tier-${key}-${number}"
+  tsv="$tmp/tier-src-${key}-${number}.tsv"
+  if [[ -n "$base" && -n "$head" ]]; then
+    fetch_compare_files "$repo" "$base" "$head" > "$tsv" || return 1
+  else
+    fetch_pull_files "$repo" "$number" > "$tsv" || return 1
+  fi
+  tier=$(tier_from_tsv "$tsv") || return 1
+  printf '%s\n' "$tier" > "$dest"
+}
+
+# Append tier=<low|medium|high> to each status line. The tier files were
+# written by record_pr_tier for the same repo and number.
+emit_with_tiers() {
+  local line ref repo number key tier_file tier
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    ref=${line%% *}
+    repo=${ref%%#*}
+    number=${ref##*#}
+    key=${repo//\//__}
+    tier_file="$tmp/tier-${key}-${number}"
+    [[ -f "$tier_file" ]] || die 7 "no risk tier for ${repo}#${number}"
+    IFS= read -r tier < "$tier_file" || die 7 "no risk tier for ${repo}#${number}"
+    case "$tier" in
+      low|medium|high) ;;
+      *) die 7 "bad risk tier for ${repo}#${number}" ;;
+    esac
+    printf '%s tier=%s\n' "$line" "$tier"
+  done < "$1"
+}
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -401,6 +527,9 @@ sys.exit(0 if isinstance(data, list) else 1)' "$checks_file" 2> /dev/null; then
       fi
     done
 
+    record_pr_tier "$repo" "$number" "$base" "$head" \
+      || die 7 "could not read changed files for $repo#$number"
+
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$repo" "$number" "$head" "$author" "$idx" \
       "${reviews_extra:--}" "${threads_extra:--}" >> "$manifest"
@@ -409,7 +538,8 @@ sys.exit(0 if isinstance(data, list) else 1)' "$checks_file" 2> /dev/null; then
   idx=$((idx + 1))
 done
 
-python3 - "$tmp" "$manifest" << 'PY' || exit 7
+status_lines=$tmp/status-lines.txt
+python3 - "$tmp" "$manifest" > "$status_lines" << 'PY' || exit 7
 import json
 import sys
 
@@ -539,3 +669,4 @@ for repo, number, head, author, idx, reviews_extra, threads_extra in rows:
     )
     print(line)
 PY
+emit_with_tiers "$status_lines"

@@ -137,6 +137,37 @@ case "$1 $2" in
       exit 1
     fi
     ;;
+  "api repos"*)
+    case "$2" in
+      */compare/*)
+        rest=${2#repos/}
+        repopart=${rest%%/compare/*}
+        file="${GH_DIR:?}/compare-${repopart//\//_}.tsv"
+        fail="${GH_DIR:?}/compare-${repopart//\//_}.fail"
+        if [[ -f "$fail" ]]; then exit 1; fi
+        if [[ -f "$file" ]]; then cat "$file"; fi
+        ;;
+      *)
+        exit 99
+        ;;
+    esac
+    ;;
+  "api --paginate")
+    path=""
+    for arg in "$@"; do
+      case "$arg" in
+        repos/*/pulls/*/files) path=$arg ;;
+      esac
+    done
+    rest=${path#repos/}
+    repopart=${rest%%/pulls/*}
+    num=${rest#*/pulls/}
+    num=${num%%/*}
+    file="${GH_DIR:?}/files-${repopart//\//_}-${num}.tsv"
+    fail="${GH_DIR:?}/files-${repopart//\//_}-${num}.fail"
+    if [[ -z "$path" || -f "$fail" ]]; then exit 1; fi
+    if [[ -f "$file" ]]; then cat "$file"; fi
+    ;;
   *)
     exit 99
     ;;
@@ -149,12 +180,49 @@ for tool in bash mktemp rm cat grep chmod seq base64 wc; do
 done
 # Resolve through shims (asdf, pyenv) so the symlink still runs.
 ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$bin/python3"
+# Absolute jq, captured before PATH is replaced: the compare filter is
+# tested directly, and the fake gh never runs jq itself.
+JQ=$(command -v jq)
+COMPARE_FILTER=$(awk '
+  $0 == "compare_files_filter='"'"'" { grab=1; next }
+  grab && $0 == "'"'"'" { exit }
+  grab { print }
+' "$script")
 PATH=$bin
 export PATH
 hash -r
 export GH_LOG="$log" GH_DIR="$root"
 
+# Existing whole-line assertions were written before the advisory tier
+# field. They stay byte-for-byte. Drop a trailing tier= so those checks
+# still see the pre-tier line. New tests call run_raw and assert tier=.
+strip_tier_line() {
+  local line=$1 tier suffix
+  case "$line" in
+    *' tier=low'|*' tier=medium'|*' tier=high')
+      tier=${line##* tier=}
+      suffix=" tier=${tier}"
+      printf '%s\n' "${line%"$suffix"}"
+      ;;
+    *)
+      printf '%s\n' "$line"
+      ;;
+  esac
+}
+
 run_script() {
+  : > "$log"
+  status=0
+  "$script" "$@" > "$stdout_file.raw" 2> "$stderr_file" || status=$?
+  : > "$stdout_file"
+  if [[ -s "$stdout_file.raw" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      strip_tier_line "$line"
+    done < "$stdout_file.raw" > "$stdout_file"
+  fi
+}
+
+run_raw() {
   : > "$log"
   status=0
   "$script" "$@" > "$stdout_file" 2> "$stderr_file" || status=$?
@@ -172,6 +240,12 @@ factory_yml() { printf '%s' "$1" > "$root/factory-${2//\//_}-${3}.json"; }
 # A failed factory.yml read that is not a confirmed 404: $1 is the stderr
 # text the fake gh emits (anything other than containing "Not Found").
 factory_yml_fail() { printf '%s' "$1" > "$root/factory-${2//\//_}-${3}.fail"; }
+# Changed-file fixtures. compare is used when the pull request has a base
+# ref; the pulls files list is the fallback when it does not. TSV is
+# filename, then the previous filename (empty when the file was not renamed).
+pr_files() { printf '%s\n' "$1" > "$root/files-${2//\//_}-${3}.tsv"; }
+compare_tsv() { printf '%s\n' "$1" > "$root/compare-${2//\//_}.tsv"; }
+compare_fail() { printf 'fail\n' > "$root/compare-${1//\//_}.fail"; }
 
 thread() { printf '{"isResolved":%s}' "$1"; }
 review() { printf '{"state":"%s","submittedAt":"%s","author":{"login":"%s"},"commit":{"oid":"%s"}}' "$2" "$3" "$1" "$4"; }
@@ -454,12 +528,135 @@ assert_status 0
 # One of the logged calls carries the GraphQL query body, which can contain
 # a real newline, so a per-newline scan is unsafe here. None of this
 # script's allowed calls (pr list, pr checks, the factory.yml contents
-# read, api graphql reviews/threads reads) ever carries one of these write
+# read, api graphql reviews/threads reads, and the changed-file read) ever carries one of these write
 # verbs as a \x1f-delimited token, so their presence anywhere in the log
 # means an unexpected call was made.
 if grep -Eq $'(^|\x1f)(comment|edit|merge|close|label|delete|push|ready|mutation)($|\x1f)' "$log"; then
   fail "gh log has a write-shaped call: $(cat "$log")"
 fi
+pass
+
+tname="tier is advisory in the header and comes from this checkout"
+grep -Fq "tier is advisory ordering only. It never merges, never labels" "$script" \
+  || fail "header does not say the tier is advisory and never merges"
+grep -Fq "factory:merge, and never skips review." "$script" \
+  || fail "header does not say the tier never labels factory:merge or skips review"
+grep -Fq "The tier is computed from the factory's own checkout of" "$script" \
+  || fail "header does not name the factory checkout"
+grep -Fq "the default branch, not from files in the pull request" "$script" \
+  || fail "header does not say the tier ignores files in the pull request"
+pass
+
+tname="an empty changed-file list is tier=medium, and the rest of the line is unchanged"
+prs '[{"number":31,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier0
+gql "$(gql_body "" "")" o tier0 31
+run_raw o/tier0
+assert_status 0
+grep -Fqx "o/tier0#31 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=medium" "$stdout_file" \
+  || fail "expected tier=medium on an empty file list, got: $(cat "$stdout_file")"
+pass
+
+tname="only a metrics file is tier=low"
+prs '[{"number":32,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier1
+pr_files $'metrics/2026-11-30.md\t' o/tier1 32
+gql "$(gql_body "" "")" o tier1 32
+run_raw o/tier1
+assert_status 0
+grep -Fqx "o/tier1#32 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=low" "$stdout_file" \
+  || fail "expected tier=low, got: $(cat "$stdout_file")"
+pass
+
+tname="a metrics file plus scripts/watcher/watch.sh is tier=high"
+prs '[{"number":33,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier2
+pr_files $'metrics/2026-11-30.md\t\nscripts/watcher/watch.sh\t' o/tier2 33
+gql "$(gql_body "" "")" o tier2 33
+run_raw o/tier2
+assert_status 0
+grep -Fqx "o/tier2#33 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected tier=high, got: $(cat "$stdout_file")"
+pass
+
+tname="a path with a space stays low, and a non-ASCII protected path is high"
+prs '[{"number":34,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier3
+pr_files $'metrics/week notes.md\t' o/tier3 34
+gql "$(gql_body "" "")" o tier3 34
+run_raw o/tier3
+assert_status 0
+grep -Fqx "o/tier3#34 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=low" "$stdout_file" \
+  || fail "expected a spaced metrics path to stay low, got: $(cat "$stdout_file")"
+prs '[{"number":35,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier4
+pr_files $'agents/roles/révision.md\t' o/tier4 35
+gql "$(gql_body "" "")" o tier4 35
+run_raw o/tier4
+assert_status 0
+grep -Fqx "o/tier4#35 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a non-ASCII agents/roles path to be high, got: $(cat "$stdout_file")"
+pass
+
+# A rename is two names. pr-status passes both the new filename and
+# previous_filename. docs/renamed.md alone is low; the old watcher path
+# makes the tier high, which is how this proves both names were passed in.
+tname="a rename passes both names, so an old high path stays high"
+alone=$(printf '%s\0' "docs/renamed.md" | "$here/risk-tier.sh")
+[[ "$alone" == "low" ]] || fail "control: the new name alone should be low, got: $alone"
+prs '[{"number":36,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier5
+compare_tsv $'docs/renamed.md\tscripts/watcher/watch.sh' o/tier5
+gql "$(gql_body "" "")" o tier5 36
+run_raw o/tier5
+assert_status 0
+grep -Fqx "o/tier5#36 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected the rename's old path to make the tier high, got: $(cat "$stdout_file")"
+grep -Fq "repos/o/tier5/compare/main...${SHA}" "$log" \
+  || fail "did not read the compare file list"
+pass
+
+tname="the compare filter keeps a rename's old name and treats 300 files as truncated"
+[[ -n "${JQ:-}" && -x "$JQ" ]] || fail "jq is required"
+[[ -n "${COMPARE_FILTER:-}" ]] || fail "could not read compare_files_filter from pr-status.sh"
+one=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{"files":[{"filename":"docs/renamed.md","previous_filename":"scripts/watcher/watch.sh"}]}
+JSON
+)
+[[ "$one" == $'docs/renamed.md\tscripts/watcher/watch.sh' ]] \
+  || fail "rename columns: [$one]"
+empty=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{"files":[]}
+JSON
+)
+[[ -z "$empty" ]] || fail "empty files should print nothing, got: [$empty]"
+missing=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{}
+JSON
+)
+[[ "$missing" == "#TIER truncated" ]] || fail "missing files should truncate, got: [$missing]"
+big=$(python3 -c 'import json; print(json.dumps({"files":[{"filename":"docs/a.md","previous_filename":None} for _ in range(300)]}))')
+cap=$("$JQ" -r "$COMPARE_FILTER" <<< "$big")
+[[ "$cap" == "#TIER truncated" ]] || fail "300 files should truncate, got: [$cap]"
+small=$(python3 -c 'import json; print(json.dumps({"files":[{"filename":"docs/a.md","previous_filename":None} for _ in range(299)]}))')
+under=$("$JQ" -r "$COMPARE_FILTER" <<< "$small")
+[[ "$under" != "#TIER truncated" ]] || fail "299 files should not truncate"
+count=$(printf '%s\n' "$under" | wc -l)
+count=${count//[[:space:]]/}
+[[ "$count" == "299" ]] || fail "expected 299 lines, got $count"
+pass
+
+tname="a compare list at the 300-file cap is tier=high"
+prs '[{"number":37,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier6
+compare_tsv '#TIER truncated' o/tier6
+gql "$(gql_body "" "")" o tier6 37
+run_raw o/tier6
+assert_status 0
+grep -Fqx "o/tier6#37 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a truncated file list to be high, got: $(cat "$stdout_file")"
+pass
+
+tname="a failed changed-file read exits 7 and prints no status line"
+prs '[{"number":38,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier7
+compare_fail o/tier7
+gql "$(gql_body "" "")" o tier7 38
+run_raw o/tier7
+assert_status 7
+assert_no_output
 pass
 
 tname="a gh pr list failure is reported"

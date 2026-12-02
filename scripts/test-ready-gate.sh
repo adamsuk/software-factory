@@ -101,6 +101,12 @@ case "$1 $2" in
     case "$2" in
       */reviews) cat "$d/cr-reviews.json" ;;
       */comments) cat "$d/cr-comments.json" ;;
+      */compare/*)
+        # pr-status.sh reads the compare file list for its advisory tier.
+        # No fixture means an empty change. These tests do not assert on tier.
+        if [[ -f "$d/compare.fail" ]]; then exit 1; fi
+        if [[ -f "$d/compare.tsv" ]]; then cat "$d/compare.tsv"; fi
+        ;;
       *) exit 99 ;;
     esac
     ;;
