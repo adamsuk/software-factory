@@ -3,7 +3,7 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2026-11-26 (factory dashboard)
+## 2026-12-03 (factory dashboard)
 
 ### Added
 
