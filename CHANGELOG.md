@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-02 (run-work-order.sh --push requires factory:building)
+
+### Fixed
+
+- `scripts/run-work-order.sh --push` now exits 8 before `git push` when the work order's issue is open and has neither `factory:building` nor `factory:blocked`, for example still `factory:ready`. The message names the issue and says to run `station-post.sh pickup` first; nothing is pushed and no pull request is opened. With `factory:building` or `factory:blocked` the behaviour is unchanged. New `building-guard-*` cases in `scripts/test-run-work-order.sh`; `stations/README.md` builder row notes the requirement (#563).
+
 ## 2026-12-02 (count factory:merge in the build in-flight cap)
 
 ### Fixed
