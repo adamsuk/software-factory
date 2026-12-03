@@ -22,6 +22,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Your actions and Open pull requests start collapsed too, with their counts in the heading (#510).
 - Running now starts collapsed too, with a count of running items in the heading (#510).
 
+## 2026-12-03 (ready gate reads both verdict forms)
+
+### Fixed
+
+- `scripts/ready-gate.sh` now reads the shorter independent-review verdict line, `**Independent review: PASS** on …`, as well as the `(after CodeRabbit)` form. A PASS in the short form was read as `unreadable`, so the gate refused pull requests whose head had a PASS (for example #452). `scripts/test-ready-gate.sh` adds `short-verdict-form-counts`. Existing tests: none changed (#512).
+
 ## 2026-12-02 (run-work-order.sh --push requires factory:building)
 
 ### Fixed
