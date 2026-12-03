@@ -494,6 +494,33 @@ set_gate_label() {
     --add-label "factory:gate" || die 7 "could not set factory:gate"
 }
 
+# Refuse --push for an open issue that is not on factory:building. Pickup
+# (station-post.sh pickup, or the watcher's claim) must come first; without it
+# set_gate_label does nothing and the issue stays factory:ready beside an open
+# pull request. A closed issue passes; factory:blocked has its own path in
+# set_gate_label and publish_pr. A failed gh issue view exits 7; a missing
+# factory:building exits 8.
+require_building_label() {
+  local target number out state labels name building=0 blocked=0
+  target=$(field issue_repo)
+  if [[ -z "$target" ]]; then
+    target=$(field repo)
+  fi
+  number=$(field issue)
+  out=$(gh issue view "$number" --repo "$target" --json state,labels \
+    --jq '.state, (.labels[].name)') || die 7 "could not read labels"
+  state=$(printf '%s\n' "$out" | head -n 1)
+  labels=$(printf '%s\n' "$out" | tail -n +2)
+  [[ "$state" == "OPEN" ]] || return 0
+  while IFS= read -r name; do
+    [[ "$name" == "factory:building" ]] && building=1
+    [[ "$name" == "factory:blocked" ]] && blocked=1
+  done <<< "$labels"
+  if [[ "$building" -eq 0 && "$blocked" -eq 0 ]]; then
+    die 8 "${target}#${number} is not on factory:building; run station-post.sh pickup first (nothing pushed, no PR opened)"
+  fi
+}
+
 # Open or update the pull request on --push, after set_gate_label.
 # issue_repo names the issue's repository; an empty issue_repo means repo.
 # factory:blocked returns without listing, creating, or editing a pull request.
@@ -1012,6 +1039,7 @@ main() {
 
   if $push; then
     apply_factory_gh_app_token
+    require_building_label
     git push --quiet -u origin "$branch"
     set_gate_label
     publish_pr

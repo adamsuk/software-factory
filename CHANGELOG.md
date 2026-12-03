@@ -9,11 +9,58 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `scripts/ready-gate.sh` now reads the shorter independent-review verdict line, `**Independent review: PASS** on …`, as well as the `(after CodeRabbit)` form. A PASS in the short form was read as `unreadable`, so the gate refused pull requests whose head had a PASS (for example #452). `scripts/test-ready-gate.sh` adds `short-verdict-form-counts`. Existing tests: none changed (#512).
 
+## 2026-12-02 (run-work-order.sh --push requires factory:building)
+
+### Fixed
+
+- `scripts/run-work-order.sh --push` now exits 8 before `git push` when the work order's issue is open and has neither `factory:building` nor `factory:blocked`, for example still `factory:ready`. The message names the issue and says to run `station-post.sh pickup` first; nothing is pushed and no pull request is opened. With `factory:building` or `factory:blocked` the behaviour is unchanged. New `building-guard-*` cases in `scripts/test-run-work-order.sh`; `stations/README.md` builder row notes the requirement (#563).
+
+## 2026-12-02 (count factory:merge in the build in-flight cap)
+
+### Fixed
+
+- `count_open_in_flight()` in `scripts/watcher/watch.sh` and `scripts/watcher/watch.new.sh` counts an open issue labelled `factory:merge` together with `factory:building`, `factory:gate`, and `factory:review`. Each issue counts once, summed over the watcher's repos. A closed issue, or an open issue with another `factory:*` label, is not counted. When that count reaches `max_issues_in_flight`, only a new build claim stops, and the skip log shows the count split by label (`building N, gate N, review N, merge N`). Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or an unset key still means no cap. `scripts/watcher/README.md` documents the key. The value stays in the local budget file and is not committed. New `scripts/test-watcher-in-flight.sh` (#556).
+
+## 2026-12-02 (time to first human review)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds time to first human review to the weekly snapshot for pull requests opened in the UTC window. The median is hours from open to the first review or issue comment by a non-bot user, with the sample size and how many pull requests were omitted because they had no human review or comment. A user is a bot when GitHub marks them as a bot or their login ends with `[bot]` (`coderabbitai[bot]`, `software-factory-line[bot]`, `dependabot[bot]`, and GitHub Apps). The metrics workflow is unchanged. New cases in `scripts/test-factory-pr-metrics.sh` (#553).
+
+### Fixed
+
+- Bare known-bot logins count as bots even when `gh pr list` returns only `{ "login": "coderabbitai" }` (no `is_bot`, no `[bot]` suffix). The same rule covers `dependabot`, `github-actions`, and `software-factory-line`, compared case-insensitively, with or without a `[bot]` suffix. A comment from one of those logins seconds after open is not the first human event (#553).
+- A GitHub App whose `gh pr list` comment author is only a bare login, and whose login is not a known-bot name, is still a bot when the issue-comment API reports `user.type` of `Bot`. A REST login ending in `[bot]` matches that bare login. The App's comment is not the first human event (#553).
+
+## 2026-12-02 (short label dwell in weekly metrics)
+
+### Fixed
+
+- `scripts/factory-label-metrics.sh` reports median label dwell. "median lead time hours" stays rounded half away from zero to 0.1h, so a stay under about 3 minutes still prints 0.0. The table now also has "median lead time minutes", the same median rounded the same way to one decimal minute, so a 60 second `factory:review` stay prints 1.0. The script header states that the figure is unlabeled time minus the latest matching labeled time on that issue, and how the hour rounding works. Existing hour-column assertions are unchanged; the label-metrics tests add the minutes fixture and one new ~60s case (#552).
+
+## 2026-11-28 (stations never post with a person's GitHub token)
+
+### Security
+
+- `scripts/station-run.sh` exits 9 before starting a container when `GH_TOKEN` is not a GitHub App installation token (`ghs_...`). Before, it forwarded any `GH_TOKEN` the caller exported, so a station run with the maintainer's own token posted every comment, label and PR as the maintainer, with their full access. The watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) forwards `GH_TOKEN` to the foreman, dependabot-triage and plan jobs only when it is an installation token, even with the App configured. New cases in `scripts/test-station-run.sh` and `scripts/test-watcher-provider.sh`; the existing fixtures' fake token now has the `ghs_` prefix, and no existing assertion changed (#210).
+
 ## 2026-11-26 (watcher plan call site on the provider seam)
 
 ### Changed
 
 - The watcher's `plan` call site (`scripts/watcher/watch.sh`, `watch.new.sh`) runs the adapter for `FACTORY_PROVIDER` instead of always calling grok, with the same container, mounts and no-host-gh rules as the other call sites. The adapter is the one in the plan clone's own `adapters/` (the clone is the home repo), and the role is `foreman`, the write-capable planning role, not `intake`. When the GitHub App is configured the bot token is forwarded by name to the plan container for any provider, because the plan prompt files issues with `gh`. FACTORY_PROVIDER unset or `grok` keeps the grok command line unchanged. New cases in `scripts/test-watcher-provider.sh` (#404, part of #400).
+
+## 2026-11-25 (provider-neutral budget and ledger names)
+
+### Changed
+
+- The watcher budget reads `max_build_runs_per_week` and `max_build_runs_per_day`, and the ledger header names the column `sessions`. The old `max_grok_build_runs_per_week`, `max_grok_build_runs_per_day` and `grok_sessions` still work as fallbacks, so existing budget and ledger files keep working. `scripts/factory-delivery-metrics.sh` reads a ledger with either header (#389).
+
+## 2026-11-25 (Grok-free smoke test)
+
+### Added
+
+- `adapters/stub/run.sh` is a stub provider that starts no model CLI and makes one fixed, valid output per role (intake writes a brief, builder writes `stub-provider-change.txt`). `scripts/test-provider-smoke.sh` runs intake and a build for a fixture work order with `FACTORY_PROVIDER=stub`, no `grok` on `PATH`, and `gh`, `curl` and `wget` stubbed to fail, so the provider-agnostic design (#386) cannot regress unnoticed. The suite fails if the adapter is removed or makes no change. `lint.yml` picks it up through its `scripts/test-*.sh` glob; adding it to `agents.test_command` needs the maintainer (#391).
 
 ## 2026-11-23 (enrol viva and viva-skills)
 
