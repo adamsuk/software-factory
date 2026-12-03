@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `scripts/risk-tier.sh` reads NUL-delimited changed paths and prints `low`, `medium` or `high`. The highest path wins. `high` is anything `scripts/protected-paths.sh` prints, plus `scripts/watcher/`, `containers/`, `adapters/`, and paths that name secrets or auth handling. `low` is only paths under `metrics/`, `audits/`, `postmortems/` or `docs/`, or `CHANGELOG.md`, and only when nothing under `.github/` or `agents/` changed. Anything else, including an empty path list, is `medium`. The tier is advisory ordering only: it never merges, never labels `factory:merge` and never skips review. It is computed from the factory's own checkout of the default branch, not from files in the pull request. `scripts/pr-status.sh` adds `tier=<low|medium|high>` on each pull request line, from that pull request's changed files (both names, for a rename). `agents.merge` is unchanged. New `scripts/test-risk-tier.sh` and new cases in `scripts/test-pr-status.sh` (#558).
 
+## 2026-12-02 (run-work-order.sh --push requires factory:building)
+
+### Fixed
+
+- `scripts/run-work-order.sh --push` now exits 8 before `git push` when the work order's issue is open and has neither `factory:building` nor `factory:blocked`, for example still `factory:ready`. The message names the issue and says to run `station-post.sh pickup` first; nothing is pushed and no pull request is opened. With `factory:building` or `factory:blocked` the behaviour is unchanged. New `building-guard-*` cases in `scripts/test-run-work-order.sh`; `stations/README.md` builder row notes the requirement (#563).
+
 ## 2026-12-02 (count factory:merge in the build in-flight cap)
 
 ### Fixed
