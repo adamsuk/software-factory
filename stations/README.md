@@ -56,7 +56,7 @@ and nothing enforced it (#142).
 | `monitor` | no | `--read-only`; its scripts are read-only already |
 | `auditor` | no | `--read-only`; prints the audit and the `Line audit` workflow records it |
 | `foreman` | **yes** | writes the work order to `agents/work-orders/` (`agents/roles/foreman.md` step 3), so it runs in the repo |
-| `builder` | **yes** | changes the files a work order asks for; `--read-only` is refused for it |
+| `builder` | **yes** | changes the files a work order asks for; `--read-only` is refused for it. `scripts/run-work-order.sh --push` also requires the issue to be on `factory:building` (run `station-post.sh pickup` first) and exits 8 before `git push` otherwise (#563) |
 
 `scripts/station-run.sh` runs the reading roles — `intake`, `research`,
 `reviewer`, `monitor`, `auditor` — in a throwaway `git clone` under `/tmp`, and deletes it

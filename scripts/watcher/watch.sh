@@ -385,8 +385,8 @@ refresh_clock() {
 
 refresh_counts() {
   refresh_clock
-  WEEK_CAP=$(jq -r '.max_grok_build_runs_per_week // 0' "$BUDGET" 2>/dev/null || echo 0)
-  DAY_CAP=$(jq -r '.max_grok_build_runs_per_day // 0' "$BUDGET" 2>/dev/null || echo 0)
+  WEEK_CAP=$(jq -r '.max_build_runs_per_week // .max_grok_build_runs_per_week // 0' "$BUDGET" 2>/dev/null || echo 0)
+  DAY_CAP=$(jq -r '.max_build_runs_per_day // .max_grok_build_runs_per_day // 0' "$BUDGET" 2>/dev/null || echo 0)
   LOOP_CAP=$(jq -r '.max_runs_per_loop // 1' "$BUDGET" 2>/dev/null || echo 1)
   CR_HOUR_CAP=$(jq -r '.max_coderabbit_requests_per_hour // 8' "$BUDGET" 2>/dev/null || echo 8)
   [[ $WEEK_CAP =~ ^[0-9]+$ ]] || WEEK_CAP=0
@@ -525,7 +525,7 @@ ledger_append() {
       return 1
     }
     if [[ ! -f $LEDGER ]]; then
-      printf '%s\n' 'date_utc,kind,repo,issue_or_pr,grok_sessions,api_equiv_usd,result' > "$LEDGER"
+      printf '%s\n' 'date_utc,kind,repo,issue_or_pr,sessions,api_equiv_usd,result' > "$LEDGER"
     fi
     printf '%s\n' "$line" >> "$LEDGER"
   } 8>>"${STATE}/append.lock" || {
@@ -1668,14 +1668,16 @@ run_grok() {
   # The three kinds whose prompts tell grok to call gh get GH_TOKEN, and only
   # when the App is configured, so it is the bot's one-hour installation token
   # and never an operator's own login. Every other kind runs with it cleared.
+  # Only an installation token (ghs_) is ever forwarded (#210): a GH_TOKEN the
+  # host exported itself is a person's token even when the App is configured.
   # The plan prompt files issues with gh whichever provider runs it (#404), so
   # plan gets the token for every provider; the other two stay grok-only.
   case $kind in
     foreman|dependabot-triage)
-      [[ $provider != grok || -z ${FACTORY_GH_APP_ID:-} || -z ${GH_TOKEN:-} ]] || grok_gh_token=1
+      [[ $provider != grok || -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
       ;;
     plan)
-      [[ -z ${FACTORY_GH_APP_ID:-} || -z ${GH_TOKEN:-} ]] || grok_gh_token=1
+      [[ -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
       ;;
   esac
   if [[ $provider == grok && ${FACTORY_GROK_ON_HOST:-} == host-is-a-disposable-sandbox ]]; then
@@ -4448,28 +4450,56 @@ step_fix_fallback() {
 # 0 when this process marked the issue factory:building.
 # 2 when it is already factory:building or no longer factory:ready.
 # 1 when the label read, the label edit, or the claim lock failed.
-# Prints how many open issues are factory:building, factory:gate, or
-# factory:review. Caller holds build-claim.lock. Returns 1 if a list fails.
+# Prints "<total> <building> <gate> <review> <merge>".
+# total counts each open issue once when it carries factory:building,
+# factory:gate, factory:review, or factory:merge. The four label counts
+# are separate, so one issue with two of those labels adds one to total
+# and one to each label. A closed issue, or an open issue with another
+# factory:* label, is not counted. Summed over REPOS. Caller holds
+# build-claim.lock. Returns 1 if a list fails.
 count_open_in_flight() {
-  local repo tmp n total=0
+  local repo tmp line
+  local total=0 building=0 gate=0 review=0 merge=0
+  local n_total n_building n_gate n_review n_merge
   for repo in "${REPOS[@]}"; do
     tmp=$(mktemp "${TMPDIR:-/tmp}/in-flight.XXXXXX") || return 1
     if ! timeout 60 gh issue list -R "$repo" --state open --limit 300 \
-        --json number,labels >"$tmp" 2>/dev/null; then
+        --json number,state,labels >"$tmp" 2>/dev/null; then
       rm -f "$tmp"
       return 1
     fi
-    n=$(jq '[.[] | select(any(.labels[]?; .name == "factory:building" or .name == "factory:gate" or .name == "factory:review"))] | length' "$tmp" 2>/dev/null || echo "")
+    # Missing state counts as open: gh --state open omits it unless asked,
+    # and an older list has no state field. A present non-open state does not.
+    line=$(jq -r '
+      def is_open: (.state // "OPEN" | ascii_upcase) == "OPEN";
+      def carries($l): any(.labels[]?; .name == $l);
+      def inflight:
+        carries("factory:building") or carries("factory:gate")
+        or carries("factory:review") or carries("factory:merge");
+      [ .[] | select(is_open) ] as $open
+      | ($open | map(select(inflight)) | length) as $total
+      | ($open | map(select(carries("factory:building"))) | length) as $building
+      | ($open | map(select(carries("factory:gate"))) | length) as $gate
+      | ($open | map(select(carries("factory:review"))) | length) as $review
+      | ($open | map(select(carries("factory:merge"))) | length) as $merge
+      | "\($total) \($building) \($gate) \($review) \($merge)"
+    ' "$tmp" 2>/dev/null || echo "")
     rm -f "$tmp"
-    [[ $n =~ ^[0-9]+$ ]] || return 1
-    total=$((total + n))
+    read -r n_total n_building n_gate n_review n_merge <<< "$line"
+    [[ $n_total =~ ^[0-9]+$ && $n_building =~ ^[0-9]+$ && $n_gate =~ ^[0-9]+$ && $n_review =~ ^[0-9]+$ && $n_merge =~ ^[0-9]+$ ]] || return 1
+    total=$((total + n_total))
+    building=$((building + n_building))
+    gate=$((gate + n_gate))
+    review=$((review + n_review))
+    merge=$((merge + n_merge))
   done
-  printf '%s' "$total"
+  printf '%s %s %s %s %s' "$total" "$building" "$gate" "$review" "$merge"
 }
 
 claim_build_issue() {
   local repo=$1 num=$2
   local names="" name ready=0 building=0 rc=0 cap=0 inflight=0
+  local split="" n_building=0 n_gate=0 n_review=0 n_merge=0
   mkdir -p "$STATE"
   {
     if ! flock -w 180 6; then
@@ -4478,12 +4508,18 @@ claim_build_issue() {
     else
       cap=$(max_issues_in_flight)
       if (( cap > 0 )); then
-        if ! inflight=$(count_open_in_flight); then
+        if ! split=$(count_open_in_flight); then
           log "build skip ${repo}#${num}: could not count in-flight issues"
           rc=1
-        elif (( inflight >= cap )); then
-          log "build skip ${repo}#${num}: in flight ${inflight} >= max_issues_in_flight ${cap}"
-          rc=4
+        else
+          read -r inflight n_building n_gate n_review n_merge <<< "$split"
+          if [[ ! $inflight =~ ^[0-9]+$ || ! $n_building =~ ^[0-9]+$ || ! $n_gate =~ ^[0-9]+$ || ! $n_review =~ ^[0-9]+$ || ! $n_merge =~ ^[0-9]+$ ]]; then
+            log "build skip ${repo}#${num}: could not count in-flight issues"
+            rc=1
+          elif (( inflight >= cap )); then
+            log "build skip ${repo}#${num}: in flight ${inflight} >= max_issues_in_flight ${cap} (building ${n_building}, gate ${n_gate}, review ${n_review}, merge ${n_merge})"
+            rc=4
+          fi
         fi
       fi
       if (( rc == 0 )); then
