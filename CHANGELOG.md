@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (appended tests are not a protected-path hit)
+
+### Fixed
+
+- `scripts/run-work-order.sh` no longer stops with exit 4 when a build only adds lines to an existing test file. A modified test file is a hit only if its diff deletes or changes a line, or an added line skips or focuses tests (`.only(`, `.skip(`, `xit(`, `xdescribe(`, `test.todo(`, `skip:`, `@pytest.mark.skip`, `@unittest.skip`, `t.Skip(` and similar). Deleted and renamed test files and every `protected-paths.sh` path stay hits. New cases in `scripts/test-run-work-order.sh`; existing tests: added cases only, no assertion changed (#583).
+
 ## 2026-12-04 (compose watcher builds can commit)
 
 ### Fixed
