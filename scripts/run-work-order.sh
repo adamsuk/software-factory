@@ -683,6 +683,13 @@ apply_factory_gh_app_token() {
 # override) or opencode_bin (OPENCODE_BIN override). Requires the matching CLI
 # on PATH. Every back-end then runs inside the same container, with the same
 # env scrub and git push / gh denies.
+# The builder always runs inside FACTORY_CONTAINER_IMAGE and uses the image's
+# own CLI by name (#506), so the host needs the CLI only when no image is set.
+host_cli_needed() {
+  [[ -n ${FACTORY_CONTAINER_IMAGE:-} ]] && return 0
+  command -v "$1" > /dev/null || die 2 "$1 not found"
+}
+
 resolve_llm_backend() {
   if [[ -n ${FACTORY_PROVIDER:-} ]]; then
     case "$FACTORY_PROVIDER" in
@@ -701,13 +708,13 @@ resolve_llm_backend() {
   case "$llm_backend" in
     claude)
       claude_bin=${CLAUDE_BIN:-claude}
-      command -v "$claude_bin" > /dev/null || die 2 "$claude_bin not found"
+      host_cli_needed "$claude_bin"
       ;;
     opencode)
       opencode_bin=${OPENCODE_BIN:-opencode}
-      command -v "$opencode_bin" > /dev/null || die 2 "$opencode_bin not found"
+      host_cli_needed "$opencode_bin"
       ;;
-    *) command -v grok > /dev/null || die 2 "grok not found" ;;
+    *) host_cli_needed grok ;;
   esac
 }
 

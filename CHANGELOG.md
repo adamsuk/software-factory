@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (builder CLI lives in the image)
+
+### Fixed
+
+- `scripts/run-work-order.sh` no longer requires the provider CLI (`claude`, `opencode` or `grok`) on the calling host's `PATH` when `FACTORY_CONTAINER_IMAGE` is set: the builder runs the image's own CLI, and the compose watcher image carries none, so every build there exited 2 with `claude not found`. With no image set the run still exits 2 naming the CLI. New cases in `scripts/test-run-work-order-llm.sh`; existing tests: added cases only, no assertion changed (#579).
+
 ## 2026-12-04 (build foreman follows the provider)
 
 ### Changed

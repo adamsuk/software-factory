@@ -15,7 +15,7 @@ unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN \
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN \
   GOOGLE_APPLICATION_CREDENTIALS CLOUDSDK_AUTH_ACCESS_TOKEN AZURE_CLIENT_SECRET \
   ANTHROPIC_API_KEY FACTORY_LLM CLAUDE_BIN CLAUDE_MAX_TURNS GROK_MAX_TURNS \
-  FACTORY_SECRETS_DIR
+  FACTORY_SECRETS_DIR FACTORY_CONTAINER_IMAGE FACTORY_PROVIDER
 # shellcheck source=scripts/run-work-order.sh
 source "$here/run-work-order.sh"
 
@@ -139,6 +139,35 @@ export FACTORY_LLM
 run_fail 2 resolve_llm_backend
 [[ "$captured" == *"FACTORY_LLM must be grok or claude"* ]] || fail "missing bad-backend message: $captured"
 unset FACTORY_LLM
+
+# --- FACTORY_CONTAINER_IMAGE set: the image carries the CLI, not the host (#579)
+for prov in claudecode opencode grok; do
+  tname="llm-$prov-image-set-no-host-cli"
+  (
+    PATH="$empty_bin"
+    FACTORY_PROVIDER=$prov
+    FACTORY_CONTAINER_IMAGE=fake-image:test
+    resolve_llm_backend
+  ) || fail "$prov: resolve_llm_backend needed the CLI on the host with an image set"
+  tname="llm-$prov-image-unset-no-host-cli"
+  (
+    PATH="$empty_bin"
+    FACTORY_PROVIDER=$prov
+    unset FACTORY_CONTAINER_IMAGE
+    run_fail 2 resolve_llm_backend
+    want=$prov
+    [[ $prov == claudecode ]] && want=claude
+    [[ "$captured" == *"$want not found"* ]] || fail "missing $want not found message: $captured"
+  )
+done
+tname="llm-image-set-keeps-backend-choice"
+(
+  PATH="$empty_bin"
+  FACTORY_PROVIDER=claudecode
+  FACTORY_CONTAINER_IMAGE=fake-image:test
+  resolve_llm_backend
+  assert_eq "$llm_backend" "claude"
+)
 
 # --- main() source: the claude branch exists, is gated on FACTORY_LLM, and -
 # never runs unless selected. Confirm via declare -f main, without calling
