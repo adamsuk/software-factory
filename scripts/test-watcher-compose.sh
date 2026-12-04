@@ -98,7 +98,7 @@ fi
 if grep -E '^(COPY|ADD) ' "$cf" | grep -E -v '^COPY (scripts|adapters|stations|agents|containers) /opt/software-factory/' > /dev/null; then
   fail "the Containerfile copies something other than the factory's own directories"
 fi
-for tool in bash curl git jq openssl python3 python3-yaml docker-cli; do
+for tool in bash curl git jq openssl python3 python3-yaml docker-cli docker-buildx; do
   grep -E -q "(^|[[:space:]])${tool}([[:space:]]|\$)" "$cf" || fail "$tool is not installed"
 done
 for key in GH_VERSION GH_SHA256; do

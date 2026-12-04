@@ -97,8 +97,11 @@ for the base image, `gh` and the station tag are in
 `scripts/build-station-image.sh`; `scripts/test-watcher-compose.sh` fails when
 the watcher image's pins drift from them.
 
-`DIND_IMAGE` defaults to the tag `docker:27-dind`. Pin it to a digest in `.env`
-once you have verified one.
+`DIND_IMAGE` defaults to `docker:27-dind` pinned by digest (see
+`containers/watcher/compose.yaml`); override it in `.env` only to move the pin.
+
+The watcher image needs `docker-buildx` because the proxy image build uses
+BuildKit-only syntax (`COPY --chmod`).
 
 ## 6. Run exactly one copy, across all hosts
 
