@@ -9,7 +9,7 @@ test_command: "bash scripts/test-watcher-compose.sh"
 changelog: true
 merge_allowed: false
 review_bot: coderabbit
-attempt: 1
+attempt: 2
 created: 2026-12-04
 ---
 
@@ -40,4 +40,15 @@ Adding the test to CI (`.github/workflows/**` is protected), a cross-host lock (
 - `docs/runbooks/compose-watcher.md`, `docs/runbooks/local-watcher.md`, `scripts/watcher/README.md`
 - `CHANGELOG.md`
 
-Reconstructed after the build (the foreman did not commit a work order); PR #575.
+## Fix (attempt 2)
+
+The escalated PR #575 was verified on a Docker host (Docker 29.10, Compose v5.8) on 2026-12-04. Static tests, `docker compose config` and the image credential check pass, but `docker compose up -d dind-setup` never becomes healthy: the watcher image installs Debian's `docker-cli` without the buildx plugin, so `scripts/build-station-image.sh` run inside `dind-setup` falls back to the legacy builder, and the egress-proxy build fails at `COPY --chmod=644 tinyproxy.conf ...` with "the --chmod option requires BuildKit". With `docker-buildx` added, `dind-setup` gets healthy and `FACTORY_TEST_LIVE=1 scripts/test-watcher-compose.sh` passes all three proxy checks.
+
+Change exactly this, on the existing branch, in the PR's own files only:
+
+- [ ] `containers/watcher/Containerfile`: add the Debian package `docker-buildx` to the `apt-get install` list next to `docker-cli`.
+- [ ] `scripts/test-watcher-compose.sh`: add `docker-buildx` to the `for tool in ...` list of packages the Containerfile must install, so the test fails without the package.
+- [ ] Default `DIND_IMAGE`: pin it by digest as `docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce` (in `containers/watcher/compose.yaml`), and update the runbook text in `docs/runbooks/compose-watcher.md` that says it is an unpinned tag, if there is any.
+- [ ] `docs/runbooks/compose-watcher.md`: one sentence noting the watcher image needs `docker-buildx` because the proxy image build uses BuildKit-only syntax.
+
+No other changes. Run `bash scripts/test-watcher-compose.sh` and the repo's test command before handing off.
