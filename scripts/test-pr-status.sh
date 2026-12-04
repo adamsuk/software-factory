@@ -115,23 +115,32 @@ case "$1 $2" in
     fi
     ;;
   "api graphql")
-    owner="" name="" number="" cursor=""
+    owner="" name="" number="" cursor="" op=gql
     for arg in "$@"; do
       case "$arg" in
         owner=*) owner=${arg#owner=} ;;
         name=*) name=${arg#name=} ;;
         number=*) number=${arg#number=} ;;
         cursor=*) cursor=${arg#cursor=} ;;
+        *reviewWaitReviews*) op=wait-reviews ;;
+        *reviewWaitComments*) op=wait-comments ;;
+        *reviewWait*) op=wait ;;
       esac
     done
     if [[ -n "$cursor" ]]; then
-      file="${GH_DIR:?}/gql-${owner}_${name}-${number}-${cursor}.json"
+      file="${GH_DIR:?}/${op}-${owner}_${name}-${number}-${cursor}.json"
     else
-      file="${GH_DIR:?}/gql-${owner}_${name}-${number}.json"
+      file="${GH_DIR:?}/${op}-${owner}_${name}-${number}.json"
     fi
     if [[ -f "$file" ]]; then
       cat "$file"
-    elif [[ -f "${GH_DIR:?}/gql-default.json" ]]; then
+    elif [[ "$op" == wait && -z "$cursor" && -f "${GH_DIR:?}/gql-${owner}_${name}-${number}.json" ]]; then
+      # Older cases have no review-wait fixture. Serve the verdict payload;
+      # it has no isDraft, so the script prints no waiting field.
+      cat "${GH_DIR:?}/gql-${owner}_${name}-${number}.json"
+    elif [[ "$op" == wait && -z "$cursor" && -f "${GH_DIR:?}/gql-default.json" ]]; then
+      cat "${GH_DIR:?}/gql-default.json"
+    elif [[ "$op" == gql && -z "$cursor" && -f "${GH_DIR:?}/gql-default.json" ]]; then
       cat "${GH_DIR:?}/gql-default.json"
     else
       exit 1
@@ -203,6 +212,53 @@ threads_page_body() {
   [[ "$2" == 1 ]] && hnj=true
   [[ -n "$3" ]] && cj="\"$3\""
   printf '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]}}}}}' "$hnj" "$cj" "$1"
+}
+
+# Review-wait fixtures. The verdict query and this read are separate files.
+waitq() { printf '%s' "$1" > "$root/wait-${2}_${3}-${4}.json"; }
+wait_reviews_page() { printf '%s' "$1" > "$root/wait-reviews-${2}_${3}-${4}-${5}.json"; }
+wait_comments_page() { printf '%s' "$1" > "$root/wait-comments-${2}_${3}-${4}-${5}.json"; }
+
+author_json() {
+  # $1 login. $2 optional raw extra inside the object, starting with a comma.
+  printf '{"login":"%s"%s}' "$1" "${2:-}"
+}
+review_node() { printf '{"author":%s}' "$(author_json "$@")"; }
+comment_node() { printf '{"author":%s}' "$(author_json "$@")"; }
+
+wait_body() {
+  # wait_body <isDraft true|false> <createdAt> <review-nodes> <comment-nodes> \
+  #   [reviews-hasNext 0/1] [reviews-cursor] [comments-hasNext 0/1] [comments-cursor]
+  local draftj="false" rhnj="false" chnj="false" rcj="null" ccj="null"
+  [[ "$1" == true ]] && draftj=true
+  [[ "${5:-0}" == 1 ]] && rhnj=true
+  [[ "${7:-0}" == 1 ]] && chnj=true
+  [[ -n "${6:-}" ]] && rcj="\"$6\""
+  [[ -n "${8:-}" ]] && ccj="\"$8\""
+  printf '{"data":{"repository":{"pullRequest":{"isDraft":%s,"createdAt":"%s","reviews":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]},"comments":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]}}}}}' \
+    "$draftj" "$2" "$rhnj" "$rcj" "$3" "$chnj" "$ccj" "$4"
+}
+
+wait_conn_page() {
+  # wait_conn_page <reviews|comments> <nodes> <hasNext 0/1> <cursor-or-empty>
+  local hnj="false" cj="null"
+  [[ "$3" == 1 ]] && hnj=true
+  [[ -n "$4" ]] && cj="\"$4\""
+  printf '{"data":{"repository":{"pullRequest":{"%s":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]}}}}}' \
+    "$1" "$hnj" "$cj" "$2"
+}
+
+NOW_WAIT=2026-12-02T12:00:00Z
+
+# Green checks, one open non-draft pull request, and a review-wait payload.
+arm_wait() {
+  # arm_wait <repo> <number> <isDraft true|false> <createdAt> <review-nodes> <comment-nodes> [checks-json]
+  local repo=$1 number=$2 draft=$3 created=$4 reviews=$5 comments=$6 checks_json=${7:-'[{"name":"tests","bucket":"pass"}]'}
+  local owner=${repo%%/*} name=${repo##*/}
+  prs "[{\"number\":${number},\"author\":{\"login\":\"acme\"},\"headRefOid\":\"${SHA}\"}]" "$repo"
+  checks "$checks_json" "$repo" "$number"
+  gql "$(gql_body "$reviews" "")" "$owner" "$name" "$number"
+  waitq "$(wait_body "$draft" "$created" "$reviews" "$comments")" "$owner" "$name" "$number"
 }
 
 tname="green checks and zero unresolved threads, with an approval on the head, is ready"
@@ -460,6 +516,256 @@ assert_status 0
 if grep -Eq $'(^|\x1f)(comment|edit|merge|close|label|delete|push|ready|mutation)($|\x1f)' "$log"; then
   fail "gh log has a write-shaped call: $(cat "$log")"
 fi
+pass
+
+# --- review wait -------------------------------------------------------------
+# waiting=<hours> for a green, non-draft pull request with no human review or
+# issue comment. waiting-human only when the unrounded wait is over the
+# threshold (default 24h). Drafts and non-green checks are not flagged.
+# Bot-only activity is still waiting. The clock is FACTORY_REVIEW_WAIT_NOW.
+
+expect_status_line() {
+  grep -Fqx "$1" "$stdout_file" || fail "expected [$1], got: $(cat "$stdout_file")"
+}
+
+tname="green, non-draft, no human yet, under 24h prints waiting and stays needs-review"
+arm_wait o/waitunder 1 false 2026-12-02T10:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitunder
+assert_status 0
+expect_status_line "o/waitunder#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=2.0 verdict=needs-review"
+pass
+
+tname="a wait of exactly 24h prints waiting and is not waiting-human"
+arm_wait o/waitexact 1 false 2026-12-01T12:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitexact
+assert_status 0
+expect_status_line "o/waitexact#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=24.0 verdict=needs-review"
+pass
+
+tname="one second over 24h is waiting-human even though the hours still print 24.0"
+arm_wait o/waitover 1 false 2026-12-01T11:59:59Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitover
+assert_status 0
+expect_status_line "o/waitover#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=24.0 verdict=waiting-human"
+pass
+
+tname="a draft is not flagged, even after 48h with green checks and no human"
+arm_wait o/waitdraft 1 true 2026-11-30T12:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitdraft
+assert_status 0
+expect_status_line "o/waitdraft#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="pending checks are not flagged"
+arm_wait o/waitpending 1 false 2026-11-30T12:00:00Z "" "" '[{"name":"tests","bucket":"pending"}]'
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitpending
+assert_status 0
+expect_status_line "o/waitpending#1 author=acme head=${SHA:0:7} checks=pending reviews=- threads=0 verdict=pending"
+pass
+
+tname="failing checks are not flagged"
+arm_wait o/waitfail 1 false 2026-11-30T12:00:00Z "" "" '[{"name":"ShellCheck","bucket":"fail"}]'
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitfail
+assert_status 0
+expect_status_line "o/waitfail#1 author=acme head=${SHA:0:7} checks=failing(ShellCheck) reviews=- threads=0 verdict=failing-ci"
+pass
+
+tname="a human issue comment means it is not still waiting"
+arm_wait o/waithuman 1 false 2026-11-30T12:00:00Z "" "$(comment_node ada),$(comment_node coderabbitai)"
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waithuman
+assert_status 0
+expect_status_line "o/waithuman#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="a human review means it is not still waiting"
+arm_wait o/waitapproved 1 false 2026-11-30T12:00:00Z "$(review ada APPROVED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitapproved
+assert_status 0
+expect_status_line "o/waitapproved#1 author=acme head=${SHA:0:7} checks=green reviews=ada:APPROVED threads=0 verdict=ready"
+pass
+
+tname="a human review that the verdict query did not return is still a human look"
+arm_wait o/waithidden 1 false 2026-11-30T12:00:00Z "" ""
+waitq "$(wait_body false 2026-11-30T12:00:00Z "$(review_node ada)" "")" o waithidden 1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waithidden
+assert_status 0
+expect_status_line "o/waithidden#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="a CodeRabbit approval under 24h stays ready and still prints waiting"
+arm_wait o/waitbotunder 1 false 2026-12-02T10:00:00Z "$(review coderabbitai APPROVED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotunder
+assert_status 0
+expect_status_line "o/waitbotunder#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:APPROVED threads=0 waiting=2.0 verdict=ready"
+pass
+
+tname="a CodeRabbit approval over 24h is waiting-human, not ready"
+arm_wait o/waitbotover 1 false 2026-12-01T06:00:00Z "$(review coderabbitai APPROVED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotover
+assert_status 0
+expect_status_line "o/waitbotover#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:APPROVED threads=0 waiting=30.0 verdict=waiting-human"
+pass
+
+tname="a bot change request over 24h is waiting-human"
+arm_wait o/waitbotcr 1 false 2026-12-01T06:00:00Z "$(review coderabbitai CHANGES_REQUESTED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotcr
+assert_status 0
+expect_status_line "o/waitbotcr#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:CHANGES_REQUESTED threads=0 waiting=30.0 verdict=waiting-human"
+pass
+
+tname="an unresolved bot thread over 24h is waiting-human and still counts the thread"
+arm_wait o/waitbotthread 1 false 2026-12-01T06:00:00Z "$(review coderabbitai COMMENTED 2026-11-01T00:00:00Z "$SHA")" ""
+gql "$(gql_body "$(review coderabbitai COMMENTED 2026-11-01T00:00:00Z "$SHA")" "$(thread false)")" o waitbotthread 1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotthread
+assert_status 0
+expect_status_line "o/waitbotthread#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:COMMENTED threads=1 waiting=30.0 verdict=waiting-human"
+pass
+
+tname="a human comment keeps a bot change request as changes-requested"
+rev=$(review coderabbitai CHANGES_REQUESTED 2026-11-01T00:00:00Z "$SHA")
+prs '[{"number":1,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/waithumancr
+checks '[{"name":"tests","bucket":"pass"}]' o/waithumancr 1
+gql "$(gql_body "$rev" "")" o waithumancr 1
+waitq "$(wait_body false 2026-11-30T12:00:00Z "$(review_node coderabbitai)" "$(comment_node ada)")" o waithumancr 1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waithumancr
+assert_status 0
+expect_status_line "o/waithumancr#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:CHANGES_REQUESTED threads=0 verdict=changes-requested"
+pass
+
+tname="bare known-bot comments are still waiting"
+prs '[
+  {"number":1,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":2,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":3,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":4,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}
+]' o/waitbots
+n=1
+for login in coderabbitai dependabot github-actions software-factory-line; do
+  checks '[{"name":"tests","bucket":"pass"}]' o/waitbots "$n"
+  gql "$(gql_body "" "")" o waitbots "$n"
+  waitq "$(wait_body false 2026-12-01T06:00:00Z "" "$(comment_node "$login")")" o waitbots "$n"
+  n=$((n + 1))
+done
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbots
+assert_status 0
+n=1
+for login in coderabbitai dependabot github-actions software-factory-line; do
+  expect_status_line "o/waitbots#${n} author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=30.0 verdict=waiting-human"
+  n=$((n + 1))
+done
+pass
+
+tname="other bot marks from the shared rule are still waiting"
+prs '[
+  {"number":1,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":2,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":3,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":4,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":5,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}
+]' o/waitmarks
+n=1
+for node in \
+  "$(comment_node CodeRabbitAI)" \
+  "$(comment_node 'github-actions[bot]')" \
+  "$(comment_node 'some-app[bot]')" \
+  "$(comment_node weekly-digest ',"__typename":"Bot"')" \
+  "$(comment_node pat ',"is_bot":true')"
+do
+  checks '[{"name":"tests","bucket":"pass"}]' o/waitmarks "$n"
+  gql "$(gql_body "" "")" o waitmarks "$n"
+  waitq "$(wait_body false 2026-12-01T06:00:00Z "" "$node")" o waitmarks "$n"
+  n=$((n + 1))
+done
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitmarks
+assert_status 0
+n=1
+while [[ "$n" -le 5 ]]; do
+  expect_status_line "o/waitmarks#${n} author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=30.0 verdict=waiting-human"
+  n=$((n + 1))
+done
+pass
+
+tname="a human comment on the second comments page is not still waiting"
+arm_wait o/waitcpage 1 false 2026-11-30T12:00:00Z "" "$(comment_node coderabbitai)"
+waitq "$(wait_body false 2026-11-30T12:00:00Z "" "$(comment_node coderabbitai)" 0 "" 1 cmt1)" o waitcpage 1
+wait_comments_page "$(wait_conn_page comments "$(comment_node ada)" 0 "")" o waitcpage 1 cmt1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitcpage
+assert_status 0
+expect_status_line "o/waitcpage#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="a human review on the second reviews page is not still waiting"
+arm_wait o/waitrpage 1 false 2026-11-30T12:00:00Z "" ""
+waitq "$(wait_body false 2026-11-30T12:00:00Z "$(review_node coderabbitai)" "" 1 rpage1)" o waitrpage 1
+wait_reviews_page "$(wait_conn_page reviews "$(review_node ada)" 0 "")" o waitrpage 1 rpage1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitrpage
+assert_status 0
+expect_status_line "o/waitrpage#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="FACTORY_REVIEW_WAIT_HOURS lowers the threshold"
+arm_wait o/waithours 1 false 2026-12-02T10:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT FACTORY_REVIEW_WAIT_HOURS=1 run_script o/waithours
+assert_status 0
+expect_status_line "o/waithours#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=2.0 verdict=waiting-human"
+pass
+
+tname="FACTORY_REVIEW_WAIT_HOURS raises the threshold"
+arm_wait o/waithours2 1 false 2026-12-01T06:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT FACTORY_REVIEW_WAIT_HOURS=48 run_script o/waithours2
+assert_status 0
+expect_status_line "o/waithours2#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=30.0 verdict=needs-review"
+pass
+
+tname="a bad FACTORY_REVIEW_WAIT_HOURS is a usage error"
+FACTORY_REVIEW_WAIT_HOURS=nope run_script o/alpha
+assert_status 2
+assert_no_output
+[[ ! -s "$log" ]] || fail "gh was called for a bad review-wait threshold"
+pass
+
+tname="a bad FACTORY_REVIEW_WAIT_NOW is a usage error"
+FACTORY_REVIEW_WAIT_NOW=yesterday run_script o/alpha
+assert_status 2
+assert_no_output
+[[ ! -s "$log" ]] || fail "gh was called for a bad review-wait clock"
+pass
+
+tname="bot rule is the metrics script's author_is_bot module"
+grep -q 'from author_is_bot import' "$script" || fail "pr-status does not import author_is_bot"
+grep -q 'from author_is_bot import' "$here/factory-pr-metrics.sh" || fail "metrics does not import author_is_bot"
+if grep -n 'KNOWN_BOT_LOGINS' "$script" "$here/factory-pr-metrics.sh"; then
+  fail "a script keeps its own known-bot set"
+fi
+python3 - "$here" << 'PY' || fail "author_is_bot disagreed with the shared rule"
+import sys
+sys.path.insert(0, sys.argv[1])
+from author_is_bot import author_is_bot, KNOWN_BOT_LOGINS
+need = {"coderabbitai", "dependabot", "github-actions", "software-factory-line"}
+if set(KNOWN_BOT_LOGINS) != need:
+    raise SystemExit("known-bot set drifted")
+for name in need:
+    if not author_is_bot({"login": name}):
+        raise SystemExit(name)
+    if not author_is_bot({"login": name + "[bot]", "is_bot": False}):
+        raise SystemExit(name + "[bot]")
+    if not author_is_bot({"login": name.upper()}):
+        raise SystemExit(name.upper())
+if not author_is_bot({"login": "weekly-digest", "__typename": "Bot"}):
+    raise SystemExit("typename")
+if not author_is_bot({"login": "weekly-digest", "type": "Bot"}):
+    raise SystemExit("type")
+if not author_is_bot({"login": "some-app[bot]", "is_bot": False}):
+    raise SystemExit("suffix")
+if author_is_bot({"login": "ada", "is_bot": False}):
+    raise SystemExit("ada was a bot")
+if author_is_bot({"login": "ada"}):
+    raise SystemExit("ada was a bot")
+if not author_is_bot(None):
+    raise SystemExit("missing author")
+if not author_is_bot({"login": "weekly-digest"}, {"weekly-digest"}):
+    raise SystemExit("looked up")
+PY
 pass
 
 tname="a gh pr list failure is reported"

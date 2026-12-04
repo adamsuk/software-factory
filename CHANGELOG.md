@@ -3,6 +3,14 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-03 (review-wait tail)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds the review-wait tail beside the median. `time to first human review p75 hours` is the nearest-rank 75th percentile of the same sample (rank `ceil(0.75 × n)`, counting from 1). With 1 pull request that is the only value. With 2 pull requests that is the slower of the two. An empty sample prints `n/a`. Hours use the same half-up rounding to one decimal place as the median. `time to first human review over 24h` counts sample waits strictly over 24 hours. A wait of exactly 24 hours is not counted, and omitted pull requests are not in the count. The comparison uses the unrounded duration.
+- `scripts/pr-status.sh` prints `waiting=<hours>` for an open, non-draft pull request whose checks are green and that has no human review or issue comment yet. The verdict is `waiting-human` when that unrounded wait is over the threshold. The threshold is 24 hours, or `FACTORY_REVIEW_WAIT_HOURS` when that is set. The clock is the current UTC time, or `FACTORY_REVIEW_WAIT_NOW` when that is set. Drafts and pull requests whose checks are not green are not flagged. Bot-only activity (CodeRabbit, github-actions, dependabot, software-factory-line, and the same other bot marks) is still waiting. The check lives in its own function.
+- Bot classification is one module, `scripts/author_is_bot.py`, imported by both scripts, so the two cannot keep different lists. The metrics workflow is unchanged: it already prints the script's stdout, so the new rows appear in the weekly snapshot without a workflow edit (#557).
+
 ## 2026-12-03 (ready gate reads both verdict forms)
 
 ### Fixed

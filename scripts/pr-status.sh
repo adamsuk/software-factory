@@ -21,7 +21,8 @@
 #   <repo>#<number> author=<login> head=<short sha> \
 #     checks=<green|pending|none|failing(name,name,...)> \
 #     reviews=<login:STATE,...|-> threads=<n> \
-#     verdict=<failing-ci|open-threads|changes-requested|pending|needs-review|ready>
+#     [waiting=<hours>] \
+#     verdict=<failing-ci|open-threads|changes-requested|pending|needs-review|ready|waiting-human>
 #
 # checks is classified from `gh pr checks` against the pull request base
 # branch's `required_checks` list in `.github/factory.yml` (read the same
@@ -63,14 +64,37 @@
 # thread or a different reviewer's change request, because threads and
 # per-reviewer state are both counted independently.
 #
-# Exit 2: a repo argument is not owner/name shaped. No gh call, no stdout.
+# Review wait is a separate read and a separate function, so it can merge
+# beside other status changes. For an open, non-draft pull request whose
+# checks are green and that has no human review or issue comment yet, the
+# line also prints waiting=<hours> (hours since the pull request was opened,
+# half up to one decimal place). The clock is the current UTC time, or
+# FACTORY_REVIEW_WAIT_NOW when that is a UTC instant. When that unrounded
+# wait is strictly over the threshold, the verdict is waiting-human instead,
+# including when a bot review would otherwise have made it ready,
+# changes-requested, or open-threads. Exactly the threshold is not over.
+# The threshold is FACTORY_REVIEW_WAIT_HOURS when that is a non-negative
+# number of hours, and 24 otherwise. A draft, or a pull request whose checks
+# are not green, is not flagged: no waiting= field, and the verdict above is
+# unchanged. Bot-only activity is still waiting. A user is a bot by the same
+# rule as scripts/factory-pr-metrics.sh (scripts/author_is_bot.py): GitHub
+# marks them as a bot, the login ends with [bot], or the login is one of
+# coderabbitai, dependabot, github-actions, and software-factory-line
+# (case-insensitive, with or without a [bot] suffix). CodeRabbit,
+# github-actions, dependabot, and software-factory-line do not count as a
+# human look.
+#
+# Exit 2: a repo argument is not owner/name shaped, or
+# FACTORY_REVIEW_WAIT_HOURS or FACTORY_REVIEW_WAIT_NOW is set and invalid.
+# No gh call, no stdout.
 # Exit 7: a gh read failed, or returned something other than the expected
 # JSON. Lines for pull requests already processed may already be on stdout.
 # The only gh calls are read-only: `gh pr list`, `gh pr checks`,
 # `gh api -H ... contents/.github/factory.yml` (best-effort, it never exits
 # 7: a confirmed-missing file falls back to judging every check, any other
-# failed read reports pending instead), and `gh api graphql` (reviews and
-# reviewThreads queries only).
+# failed read reports pending instead), and `gh api graphql` (reviews,
+# reviewThreads, and the separate review-wait query for isDraft, createdAt,
+# review authors, and issue comments).
 set -euo pipefail
 
 export LC_ALL=C
@@ -145,6 +169,51 @@ threads_page_query='query($owner: String!, $name: String!, $number: Int!, $curso
       reviewThreads(first: 100, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes { isResolved }
+      }
+    }
+  }
+}'
+
+# Review-wait read, separate from the verdict query above so the two can
+# merge apart. isDraft and createdAt decide whether the line is flagged.
+# Review and issue-comment authors are classified with scripts/author_is_bot.py.
+# shellcheck disable=SC2016
+review_wait_query='query reviewWait($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      isDraft
+      createdAt
+      reviews(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { login __typename } }
+      }
+      comments(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { login __typename } }
+      }
+    }
+  }
+}'
+
+# shellcheck disable=SC2016
+review_wait_reviews_page_query='query reviewWaitReviews($owner: String!, $name: String!, $number: Int!, $cursor: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { login __typename } }
+      }
+    }
+  }
+}'
+
+# shellcheck disable=SC2016
+review_wait_comments_page_query='query reviewWaitComments($owner: String!, $name: String!, $number: Int!, $cursor: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { login __typename } }
       }
     }
   }
@@ -294,6 +363,109 @@ for item in checks:
 ' 2> /dev/null || true
 }
 
+# Page info for one review-wait connection. Exit 2 when the payload is not
+# a review-wait read (no boolean isDraft): the caller then paginates nothing.
+# check is 1 on the first page and 0 on a follow-up page, which has no isDraft.
+review_wait_page_info() {
+  python3 -c '
+import json, sys
+path, key, check = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, encoding="utf-8") as handle:
+    data = json.load(handle)
+pr = (data.get("data") or {}).get("repository", {}).get("pullRequest")
+if not isinstance(pr, dict):
+    raise SystemExit(1)
+if check == "1" and not isinstance(pr.get("isDraft"), bool):
+    raise SystemExit(2)
+conn = pr.get(key)
+if not isinstance(conn, dict):
+    raise SystemExit(1)
+info = conn.get("pageInfo") or {}
+flag = "1" if info.get("hasNextPage") else "0"
+end = info.get("endCursor") or ""
+sys.stdout.write(flag + "\t" + end)
+' "$1" "$2" "$3"
+}
+
+# Follow one review-wait connection to the last page. Own function so the
+# verdict query above can merge without this pagination.
+review_wait_paginate() {
+  local repo=$1 number=$2 idx=$3 first=$4 key=$5 query=$6
+  local owner=${repo%%/*} name=${repo##*/}
+  local info="" rc=0 has="" cursor="" page=0 page_file="" prev_cursor=""
+  info=$(review_wait_page_info "$first" "$key" 1) || rc=$?
+  if [[ "$rc" -eq 2 ]]; then
+    return 0
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    die 7 "could not read review wait for $repo#$number"
+  fi
+  IFS=$'\t' read -r has cursor <<< "$info"
+  while [[ "$has" == "1" ]]; do
+    [[ -n "$cursor" ]] || die 7 "empty pagination cursor reading review wait for $repo#$number"
+    page=$((page + 1))
+    page_file="$tmp/${idx}.${number}.wait.${key}.${page}.json"
+    if ! gh api graphql -f query="$query" \
+      -F owner="$owner" -F name="$name" -F number="$number" \
+      -f cursor="$cursor" > "$page_file" 2>/dev/null; then
+      die 7 "could not read review wait for $repo#$number"
+    fi
+    prev_cursor=$cursor
+    rc=0
+    info=$(review_wait_page_info "$page_file" "$key" 0) || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+      die 7 "could not read review wait for $repo#$number"
+    fi
+    IFS=$'\t' read -r has cursor <<< "$info"
+    if [[ "$has" == "1" && "$cursor" == "$prev_cursor" ]]; then
+      die 7 "pagination cursor did not advance reading review wait for $repo#$number"
+    fi
+  done
+}
+
+# isDraft, createdAt, and the review and issue-comment authors used to decide
+# waiting=. Writes $tmp/$idx.$number.wait.json. A payload without a boolean
+# isDraft is not this read; pagination then does nothing and the line is not
+# flagged. Kept apart from the verdict query so the two can merge apart.
+fetch_review_wait() {
+  local repo=$1 number=$2 idx=$3
+  local owner=${repo%%/*} name=${repo##*/}
+  local dest="$tmp/${idx}.${number}.wait.json"
+  if ! gh api graphql -f query="$review_wait_query" \
+    -F owner="$owner" -F name="$name" -F number="$number" \
+    > "$dest" 2>/dev/null; then
+    die 7 "could not read review wait for $repo#$number"
+  fi
+  review_wait_paginate "$repo" "$number" "$idx" "$dest" reviews "$review_wait_reviews_page_query"
+  review_wait_paginate "$repo" "$number" "$idx" "$dest" comments "$review_wait_comments_page_query"
+}
+
+scripts_dir=${BASH_SOURCE[0]%/*}
+case "$scripts_dir" in
+  /*) ;;
+  *) scripts_dir=$PWD/$scripts_dir ;;
+esac
+
+review_wait_hours=${FACTORY_REVIEW_WAIT_HOURS:-24}
+if [[ ! "$review_wait_hours" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  die 2 "FACTORY_REVIEW_WAIT_HOURS must be a non-negative number of hours"
+fi
+review_wait_now=${FACTORY_REVIEW_WAIT_NOW:-}
+if [[ -n "$review_wait_now" ]]; then
+  python3 -c '
+import sys
+from datetime import datetime
+raw = sys.argv[1]
+text = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+try:
+    parsed = datetime.fromisoformat(text)
+except ValueError:
+    raise SystemExit(1)
+if parsed.tzinfo is None:
+    raise SystemExit(1)
+' "$review_wait_now" || die 2 "FACTORY_REVIEW_WAIT_NOW must be a UTC instant"
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -401,6 +573,8 @@ sys.exit(0 if isinstance(data, list) else 1)' "$checks_file" 2> /dev/null; then
       fi
     done
 
+    fetch_review_wait "$repo" "$number" "$idx"
+
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$repo" "$number" "$head" "$author" "$idx" \
       "${reviews_extra:--}" "${threads_extra:--}" >> "$manifest"
@@ -409,11 +583,17 @@ sys.exit(0 if isinstance(data, list) else 1)' "$checks_file" 2> /dev/null; then
   idx=$((idx + 1))
 done
 
-python3 - "$tmp" "$manifest" << 'PY' || exit 7
+python3 - "$tmp" "$manifest" "$scripts_dir" "$review_wait_hours" "$review_wait_now" << 'PY' || exit 7
 import json
+import os
+import re
 import sys
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
-tmp, manifest_path = sys.argv[1:3]
+tmp, manifest_path, scripts_dir, threshold_hours, now_raw = sys.argv[1:6]
+sys.path.insert(0, scripts_dir)
+from author_is_bot import author_is_bot
 
 
 def classify_all_checks(entries):
@@ -507,6 +687,125 @@ def verdict(checks_state, unresolved, latest_states):
     return "ready"
 
 
+INSTANT_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T"
+    r"[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]+)?"
+    r"(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+)
+
+
+def parse_instant(value):
+    if not isinstance(value, str) or INSTANT_RE.fullmatch(value) is None:
+        return None
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def seconds_between(start, end):
+    delta = end - start
+    micros = (
+        delta.days * 86400 * 1_000_000
+        + delta.seconds * 1_000_000
+        + delta.microseconds
+    )
+    return Decimal(micros) / Decimal(1_000_000)
+
+
+def format_hours_1dp(seconds):
+    hours = seconds / Decimal(3600)
+    rounded = hours.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.1f}"
+
+
+def connection_nodes(payload, key):
+    pr = (payload.get("data") or {}).get("repository", {}).get("pullRequest") or {}
+    conn = pr.get(key) or {}
+    nodes = conn.get("nodes") or []
+    if not isinstance(nodes, list):
+        return []
+    return [node for node in nodes if isinstance(node, dict)]
+
+
+def load_review_wait(directory, idx, number):
+    path = os.path.join(directory, f"{idx}.{number}.wait.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    pr = (data.get("data") or {}).get("repository", {}).get("pullRequest")
+    if not isinstance(pr, dict) or not isinstance(pr.get("isDraft"), bool):
+        return None
+    reviews = connection_nodes(data, "reviews")
+    comments = connection_nodes(data, "comments")
+    for key, bucket in (("reviews", reviews), ("comments", comments)):
+        page = 1
+        while True:
+            extra = os.path.join(directory, f"{idx}.{number}.wait.{key}.{page}.json")
+            if not os.path.isfile(extra):
+                break
+            with open(extra, encoding="utf-8") as handle:
+                extra_data = json.load(handle)
+            bucket.extend(connection_nodes(extra_data, key))
+            page += 1
+    return pr, reviews, comments
+
+
+def human_looked(reviews, comments):
+    for node in reviews + comments:
+        if not author_is_bot(node.get("author")):
+            return True
+    return False
+
+
+def review_wait_annotation(pr, reviews, comments, checks_state, now, threshold):
+    """Hours since open, and waiting-human when that wait is over the threshold.
+
+    Separate from verdict() so other status edits can merge beside it.
+    Bot-only reviews and issue comments are still waiting. Exactly the
+    threshold is not over. Drafts and non-green checks are not flagged.
+    """
+    if checks_state != "green" or pr.get("isDraft") is not False:
+        return None, None
+    opened = parse_instant(pr.get("createdAt"))
+    if opened is None or opened > now:
+        return None, None
+    if human_looked(reviews, comments):
+        return None, None
+    waited = seconds_between(opened, now)
+    shown = format_hours_1dp(waited)
+    if waited > threshold * Decimal(3600):
+        return shown, "waiting-human"
+    return shown, None
+
+
+def review_wait_for(directory, idx, number, checks_state, now, threshold):
+    loaded = load_review_wait(directory, idx, number)
+    if loaded is None:
+        return None, None
+    pr, reviews, comments = loaded
+    return review_wait_annotation(pr, reviews, comments, checks_state, now, threshold)
+
+
+def parse_clock(value):
+    if not value:
+        return datetime.now(timezone.utc)
+    parsed = parse_instant(value)
+    if parsed is None:
+        raise SystemExit(7)
+    return parsed
+
+
+now = parse_clock(now_raw)
+threshold = Decimal(threshold_hours)
+
+
 with open(manifest_path, encoding="utf-8") as handle:
     rows = [line.rstrip("\n").split("\t") for line in handle if line.strip()]
 
@@ -532,10 +831,19 @@ for repo, number, head, author, idx, reviews_extra, threads_extra in rows:
     else:
         checks_field = checks_state
 
+    verdict_text = verdict(checks_state, unresolved, latest_states)
+    waiting_text, verdict_override = review_wait_for(
+        tmp, idx, number, checks_state, now, threshold
+    )
+    if verdict_override:
+        verdict_text = verdict_override
+    waiting_field = ""
+    if waiting_text is not None:
+        waiting_field = f" waiting={waiting_text}"
     line = (
         f"{repo}#{number} author={author} head={head[:7]} "
-        f"checks={checks_field} reviews={review_str} threads={unresolved} "
-        f"verdict={verdict(checks_state, unresolved, latest_states)}"
+        f"checks={checks_field} reviews={review_str} threads={unresolved}"
+        f"{waiting_field} verdict={verdict_text}"
     )
     print(line)
 PY
