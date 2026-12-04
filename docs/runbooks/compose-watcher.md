@@ -1,0 +1,113 @@
+# Compose watcher: both lanes in Docker
+
+One Docker Compose project, `containers/watcher/compose.yaml`, runs the whole
+watcher on any Docker host and keeps it running (#569). It replaces the
+hand-prepared host of `docs/runbooks/local-watcher.md` and the Quadlet steps of
+`docs/runbooks/station-container.md`.
+
+| Service | What it is |
+| --- | --- |
+| `watcher-main`, `watcher-build` | The same image and `scripts/watcher/watch.sh`, with `LANE=main` and `LANE=build`. |
+| `dind` | A privileged Docker-in-Docker sidecar. Station and work-order containers run in it, never on the host's Docker daemon. The host socket is not mounted anywhere. |
+| `dind-setup` | Builds the station and proxy images inside the sidecar, creates the internal network `factory-egress`, and runs the egress proxy (`containers/egress-proxy`) on it and on `factory-egress-out`. Stations in the sidecar have no way out except the proxy and its `allowlist.txt`. |
+
+Every service has `restart: unless-stopped`, so all come back after a crash or
+a reboot. State lives in named volumes: `factory-home` (`FACTORY_HOME`: watch
+root, ledger, budget), `factory-work` (clones and temp files) and `dind-data`
+(the sidecar's images). A restart or an image rebuild keeps them.
+
+## 1. Install on a fresh host
+
+You need Docker with the compose plugin, and a clone of this repository.
+
+```bash
+cd containers/watcher && cp .env.example .env
+```
+
+Fill in `.env` (section 2), put the App's private key on the host, then:
+
+```bash
+docker compose -f containers/watcher/compose.yaml up -d --build
+```
+
+The first start builds the watcher image, then the sidecar builds the station
+and proxy images, which takes a few minutes. Both lanes start once `dind-setup`
+is healthy.
+
+The images are linux/amd64: the station and watcher images download the amd64
+`gh` build. An arm64 host is not supported yet.
+
+## 2. Where each secret goes
+
+| Secret | Where |
+| --- | --- |
+| `FACTORY_GH_APP_ID`, `FACTORY_GH_APP_INSTALLATION_ID` | `containers/watcher/.env` |
+| The App's private key | A file on the host, outside the repository, mode 0600. Put its path in `FACTORY_GH_APP_KEY_HOST_FILE`; compose mounts it read-only at `/run/secrets/gh-app-key.pem`, and `FACTORY_GH_APP_KEY_FILE` points there inside the containers. |
+| `XAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the other provider credentials | `containers/watcher/.env`, only the ones your provider needs (`docs/runbooks/local-watcher.md`) |
+| Repos and approver | `FACTORY_HOME_REPO`, `FACTORY_REPOS`, `FACTORY_APPROVER_LOGIN`, `FACTORY_BLOCKED_OWNERS` in `.env` |
+
+`.env` and `*.pem` are git-ignored. `.env.example` lists every name with no
+value. The image holds no credential, and no `~/.config/gh` or personal token
+is mounted or read.
+
+**Bot only.** The entrypoint mints an installation token with
+`scripts/gh-app-token.sh` and refuses to start (exit 64 for a missing setting,
+65 when it does not get a `ghs_` token) so the factory never writes as a
+person. It then runs `scripts/watcher-preflight.sh` (exit 66 on failure) and
+starts the lane. A watcher stuck restarting with one of those codes is a
+configuration problem: read the log line.
+
+## 3. Start, stop, logs
+
+```bash
+docker compose -f containers/watcher/compose.yaml up -d
+```
+
+```bash
+docker compose -f containers/watcher/compose.yaml stop
+```
+
+```bash
+docker compose -f containers/watcher/compose.yaml logs -f watcher-main watcher-build
+```
+
+`down` removes the containers and keeps the volumes. `down -v` also deletes the
+state and the ledger: do not.
+
+## 4. Check the proxy
+
+With the project up, `FACTORY_TEST_LIVE=1 scripts/test-watcher-compose.sh` runs
+the three checks of `docs/runbooks/station-container.md` section 3 from inside
+the sidecar: `api.github.com` answers 200 through the proxy, `example.com` does
+not, and nothing connects without the proxy. Without `FACTORY_TEST_LIVE` the
+script runs the checks that need no credentials.
+
+## 5. Upgrade the image
+
+Pull the new code, then rebuild and recreate:
+
+```bash
+git pull && docker compose -f containers/watcher/compose.yaml up -d --build
+```
+
+The watcher image carries a copy of `scripts/`, so the running watcher changes
+only on a rebuild. A change to the station or proxy pins is picked up by
+`dind-setup`, which rebuilds those images in the sidecar on every start. Pins
+for the base image, `gh` and the station tag are in
+`scripts/build-station-image.sh`; `scripts/test-watcher-compose.sh` fails when
+the watcher image's pins drift from them.
+
+`DIND_IMAGE` defaults to `docker:27-dind` pinned by digest (see
+`containers/watcher/compose.yaml`); override it in `.env` only to move the pin.
+
+The watcher image needs `docker-buildx` because the proxy image build uses
+BuildKit-only syntax (`COPY --chmod`).
+
+## 6. Run exactly one copy, across all hosts
+
+Run the project on **one host only**. Two hosts running the watcher at once
+would work the same issues twice: the lock that keeps the lanes apart is a file
+in the state volume, so it does not stretch across hosts. Before starting here,
+stop the project (or the hand-started lanes of `local-watcher.md`) everywhere
+else. When moving hosts, stop the old one first. A lock shared across hosts is
+not built; the webhook and job queue (#531) is the lasting fix.

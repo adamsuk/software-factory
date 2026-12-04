@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (compose watcher)
+
+### Added
+
+- `containers/watcher/`: one Docker Compose project that runs both watcher lanes (`watcher-main`, `watcher-build`) from one image, with a Docker-in-Docker sidecar for station containers, the egress proxy on an internal network, named state volumes, and a bot-only entrypoint that exits non-zero without a `ghs_` installation token or a passing `scripts/watcher-preflight.sh`. `scripts/test-watcher-compose.sh` tests it; `docs/runbooks/compose-watcher.md` is the runbook (#569).
+
 ## 2026-12-04 (claude back-end prompt in the container)
 
 ### Fixed

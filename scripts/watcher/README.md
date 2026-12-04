@@ -25,6 +25,8 @@ Source for the two factory watcher lanes. The scripts read their machine paths a
 
 The shared settings and the `factory_*` helpers are defined once, in `factory-env.sh`. Each watcher script loads it from its own directory with the same short loader between `# >>> factory env` and `# <<< factory env`, and sources nothing else. `factory-env.sh` must therefore sit beside the scripts, in a checkout and in `$FACTORY_WATCH_ROOT` alike: a script that cannot read it stops with exit 1 and a message naming the path. Add a shared setting to `factory-env.sh`, not to the scripts.
 
+The lanes can also run as a Docker Compose project that restarts them: `docs/runbooks/compose-watcher.md`.
+
 ## Lanes
 
 Both lanes are long-running bash processes. Each cycle ends with a 180-second cycle sleep (`sleep 180`).

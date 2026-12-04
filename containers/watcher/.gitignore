@@ -1,0 +1,4 @@
+# Real settings and keys never go in git (only .env.example does).
+.env
+*.pem
+secrets/
