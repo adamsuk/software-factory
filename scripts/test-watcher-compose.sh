@@ -143,6 +143,7 @@ FAKE
 cat > "$fake/scripts/watcher/watch.sh" << 'FAKE'
 #!/usr/bin/env bash
 printf 'watch lane=%s token_prefix=%s\n' "$LANE" "${GH_TOKEN:0:4}" >> "$FAKE_LOG"
+printf '%s <%s> / %s <%s>\n' "${GIT_AUTHOR_NAME-}" "${GIT_AUTHOR_EMAIL-}" "${GIT_COMMITTER_NAME-}" "${GIT_COMMITTER_EMAIL-}" > "$FAKE_LOG.ident"
 FAKE
 chmod +x "$fake"/scripts/*.sh "$fake"/scripts/watcher/*.sh
 
@@ -166,6 +167,19 @@ tname="the entrypoint starts the lane with the bot token after the preflight"
   fail "good settings did not start"
 }
 [[ $(cat "$work/log") == $'preflight\nwatch lane=build token_prefix=ghs_' ]] || fail "unexpected sequence: $(cat "$work/log")"
+pass
+
+for lane in main build; do
+  tname="the $lane lane gets the factory-watch git identity (#581)"
+  [[ $(run_entry "${good[@]}" LANE=$lane) -eq 0 ]] || fail "start failed"
+  want="factory-watch <factory-watch@users.noreply.github.com> / factory-watch <factory-watch@users.noreply.github.com>"
+  [[ $(cat "$work/log.ident") == "$want" ]] || fail "identity: $(cat "$work/log.ident")"
+  pass
+done
+
+tname="an identity the operator set is kept (#581)"
+[[ $(run_entry "${good[@]}" GIT_AUTHOR_NAME=Op GIT_AUTHOR_EMAIL=op@example.com) -eq 0 ]] || fail "start failed"
+[[ $(cat "$work/log.ident") == "Op <op@example.com> / Op <op@example.com>" ]] || fail "identity: $(cat "$work/log.ident")"
 pass
 
 for name in FACTORY_GH_APP_ID FACTORY_GH_APP_INSTALLATION_ID FACTORY_GH_APP_KEY_FILE; do

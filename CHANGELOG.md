@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (compose watcher builds can commit)
+
+### Fixed
+
+- The watcher entrypoint (`containers/watcher/entrypoint.sh`) exports a git identity, `factory-watch` / `factory-watch@users.noreply.github.com`, for both lanes, so a build can commit in any clone; an identity the operator already set in the environment is kept. `scripts/run-work-order.sh` now checks the identity in the work-order clone, before the builder runs, and exits 2 with the same message when it is missing, instead of failing after a full build. New cases in `scripts/test-watcher-compose.sh` and `scripts/test-run-work-order.sh`; existing tests: added cases only, no assertion changed (#581).
+
 ## 2026-12-04 (builder CLI lives in the image)
 
 ### Fixed
