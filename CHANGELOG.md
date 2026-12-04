@@ -3,6 +3,200 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (risk-tier review fixes)
+
+### Fixed
+
+- The `scripts/pr-status.sh` pulls-files fallback now treats a 3000-file list as `tier=high`, matching GitHub's pagination cap, and counts file records before expanding rename names. A smaller complete list is still classified normally. TSV escapes from the compare and pulls `@tsv` filters are decoded before a path is classified, so a tab in a filename cannot hide an auth or secret name. `scripts/risk-tier.sh` matches secret and auth names against a lowercase copy of the path, so `docs/SECRETS.md` is `high`; `metrics/author-notes.md` stays `low`. New cases in `scripts/test-risk-tier.sh` and `scripts/test-pr-status.sh` cover the 3000-file cap, uppercase secret names, and `@tsv` output from both the compare and pulls filters. Existing tests: added cases only, no assertion changed (#558).
+
+## 2026-12-03 (path-based pull request risk tier)
+
+### Added
+
+- `scripts/risk-tier.sh` reads NUL-delimited changed paths and prints `low`, `medium` or `high`. The highest path wins. `high` is anything `scripts/protected-paths.sh` prints, plus `scripts/watcher/`, `containers/`, `adapters/`, and paths that name secrets or auth handling. `low` is only paths under `metrics/`, `audits/`, `postmortems/` or `docs/`, or `CHANGELOG.md`, and only when nothing under `.github/` or `agents/` changed. Anything else, including an empty path list, is `medium`. The tier is advisory ordering only: it never merges, never labels `factory:merge` and never skips review. It is computed from the factory's own checkout of the default branch, not from files in the pull request. `scripts/pr-status.sh` adds `tier=<low|medium|high>` on each pull request line, from that pull request's changed files (both names, for a rename). `agents.merge` is unchanged. New `scripts/test-risk-tier.sh` and new cases in `scripts/test-pr-status.sh` (#558).
+
+## 2026-12-03 (review-wait tail)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds the review-wait tail beside the median. `time to first human review p75 hours` is the nearest-rank 75th percentile of the same sample (rank `ceil(0.75 × n)`, counting from 1). With 1 pull request that is the only value. With 2 pull requests that is the slower of the two. An empty sample prints `n/a`. Hours use the same half-up rounding to one decimal place as the median. `time to first human review over 24h` counts sample waits strictly over 24 hours. A wait of exactly 24 hours is not counted, and omitted pull requests are not in the count. The comparison uses the unrounded duration.
+- `scripts/pr-status.sh` prints `waiting=<hours>` for an open, non-draft pull request whose checks are green and that has no human review or issue comment yet. The verdict is `waiting-human` when that unrounded wait is over the threshold. The threshold is 24 hours, or `FACTORY_REVIEW_WAIT_HOURS` when that is set. The clock is the current UTC time, or `FACTORY_REVIEW_WAIT_NOW` when that is set. Drafts and pull requests whose checks are not green are not flagged. Bot-only activity (CodeRabbit, github-actions, dependabot, software-factory-line, and the same other bot marks) is still waiting. The check lives in its own function.
+- Bot classification is one module, `scripts/author_is_bot.py`, imported by both scripts, so the two cannot keep different lists. The metrics workflow is unchanged: it already prints the script's stdout, so the new rows appear in the weekly snapshot without a workflow edit (#557).
+
+## 2026-12-03 (ready gate reads both verdict forms)
+
+### Fixed
+
+- `scripts/ready-gate.sh` now reads the shorter independent-review verdict line, `**Independent review: PASS** on …`, as well as the `(after CodeRabbit)` form. A PASS in the short form was read as `unreadable`, so the gate refused pull requests whose head had a PASS (for example #452). `scripts/test-ready-gate.sh` adds `short-verdict-form-counts`. Existing tests: none changed (#512).
+
+## 2026-12-02 (run-work-order.sh --push requires factory:building)
+
+### Fixed
+
+- `scripts/run-work-order.sh --push` now exits 8 before `git push` when the work order's issue is open and has neither `factory:building` nor `factory:blocked`, for example still `factory:ready`. The message names the issue and says to run `station-post.sh pickup` first; nothing is pushed and no pull request is opened. With `factory:building` or `factory:blocked` the behaviour is unchanged. New `building-guard-*` cases in `scripts/test-run-work-order.sh`; `stations/README.md` builder row notes the requirement (#563).
+
+## 2026-12-02 (count factory:merge in the build in-flight cap)
+
+### Fixed
+
+- `count_open_in_flight()` in `scripts/watcher/watch.sh` and `scripts/watcher/watch.new.sh` counts an open issue labelled `factory:merge` together with `factory:building`, `factory:gate`, and `factory:review`. Each issue counts once, summed over the watcher's repos. A closed issue, or an open issue with another `factory:*` label, is not counted. When that count reaches `max_issues_in_flight`, only a new build claim stops, and the skip log shows the count split by label (`building N, gate N, review N, merge N`). Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or an unset key still means no cap. `scripts/watcher/README.md` documents the key. The value stays in the local budget file and is not committed. New `scripts/test-watcher-in-flight.sh` (#556).
+
+## 2026-12-02 (time to first human review)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds time to first human review to the weekly snapshot for pull requests opened in the UTC window. The median is hours from open to the first review or issue comment by a non-bot user, with the sample size and how many pull requests were omitted because they had no human review or comment. A user is a bot when GitHub marks them as a bot or their login ends with `[bot]` (`coderabbitai[bot]`, `software-factory-line[bot]`, `dependabot[bot]`, and GitHub Apps). The metrics workflow is unchanged. New cases in `scripts/test-factory-pr-metrics.sh` (#553).
+
+### Fixed
+
+- Bare known-bot logins count as bots even when `gh pr list` returns only `{ "login": "coderabbitai" }` (no `is_bot`, no `[bot]` suffix). The same rule covers `dependabot`, `github-actions`, and `software-factory-line`, compared case-insensitively, with or without a `[bot]` suffix. A comment from one of those logins seconds after open is not the first human event (#553).
+- A GitHub App whose `gh pr list` comment author is only a bare login, and whose login is not a known-bot name, is still a bot when the issue-comment API reports `user.type` of `Bot`. A REST login ending in `[bot]` matches that bare login. The App's comment is not the first human event (#553).
+
+## 2026-12-02 (short label dwell in weekly metrics)
+
+### Fixed
+
+- `scripts/factory-label-metrics.sh` reports median label dwell. "median lead time hours" stays rounded half away from zero to 0.1h, so a stay under about 3 minutes still prints 0.0. The table now also has "median lead time minutes", the same median rounded the same way to one decimal minute, so a 60 second `factory:review` stay prints 1.0. The script header states that the figure is unlabeled time minus the latest matching labeled time on that issue, and how the hour rounding works. Existing hour-column assertions are unchanged; the label-metrics tests add the minutes fixture and one new ~60s case (#552).
+
+## 2026-11-28 (stations never post with a person's GitHub token)
+
+### Security
+
+- `scripts/station-run.sh` exits 9 before starting a container when `GH_TOKEN` is not a GitHub App installation token (`ghs_...`). Before, it forwarded any `GH_TOKEN` the caller exported, so a station run with the maintainer's own token posted every comment, label and PR as the maintainer, with their full access. The watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) forwards `GH_TOKEN` to the foreman, dependabot-triage and plan jobs only when it is an installation token, even with the App configured. New cases in `scripts/test-station-run.sh` and `scripts/test-watcher-provider.sh`; the existing fixtures' fake token now has the `ghs_` prefix, and no existing assertion changed (#210).
+
+## 2026-11-26 (watcher plan call site on the provider seam)
+
+### Changed
+
+- The watcher's `plan` call site (`scripts/watcher/watch.sh`, `watch.new.sh`) runs the adapter for `FACTORY_PROVIDER` instead of always calling grok, with the same container, mounts and no-host-gh rules as the other call sites. The adapter is the one in the plan clone's own `adapters/` (the clone is the home repo), and the role is `foreman`, the write-capable planning role, not `intake`. When the GitHub App is configured the bot token is forwarded by name to the plan container for any provider, because the plan prompt files issues with `gh`. FACTORY_PROVIDER unset or `grok` keeps the grok command line unchanged. New cases in `scripts/test-watcher-provider.sh` (#404, part of #400).
+
+## 2026-11-25 (provider-neutral budget and ledger names)
+
+### Changed
+
+- The watcher budget reads `max_build_runs_per_week` and `max_build_runs_per_day`, and the ledger header names the column `sessions`. The old `max_grok_build_runs_per_week`, `max_grok_build_runs_per_day` and `grok_sessions` still work as fallbacks, so existing budget and ledger files keep working. `scripts/factory-delivery-metrics.sh` reads a ledger with either header (#389).
+
+## 2026-11-25 (Grok-free smoke test)
+
+### Added
+
+- `adapters/stub/run.sh` is a stub provider that starts no model CLI and makes one fixed, valid output per role (intake writes a brief, builder writes `stub-provider-change.txt`). `scripts/test-provider-smoke.sh` runs intake and a build for a fixture work order with `FACTORY_PROVIDER=stub`, no `grok` on `PATH`, and `gh`, `curl` and `wget` stubbed to fail, so the provider-agnostic design (#386) cannot regress unnoticed. The suite fails if the adapter is removed or makes no change. `lint.yml` picks it up through its `scripts/test-*.sh` glob; adding it to `agents.test_command` needs the maintainer (#391).
+
+## 2026-11-23 (enrol viva and viva-skills)
+
+### Changed
+
+- `adamsuk/viva` and `adamsuk/viva-skills` join the default repo list in `scripts/triage-ask.sh` and `scripts/triage-apply-answers.sh` (used when `FACTORY_REPOS` is unset), so a triage answer naming either is applied. The README lists both as delivery repos. Each repo gets its own `.github/factory.yml` in its onboarding PR. Operator follow-up: add both to `FACTORY_REPOS` on the factory host and install the GitHub App on them (#454).
+
+## 2026-11-21 (local watcher preflight)
+
+### Added
+
+- `docs/runbooks/local-watcher.md` and `scripts/watcher-preflight.sh` (with `scripts/test-watcher-preflight.sh`) give a maintainer the variables, checks and start steps for both watcher lanes (`scripts/watcher/watch.sh`, and `scripts/watcher/watch.new.sh` with `LANE=build`) as a `systemd --user` unit or a start command. The preflight exits non-zero naming each missing variable, command or path (`gh auth status`, the selected provider's CLI and credential, the Grok CLI and credential unless `FACTORY_WATCHER_BUILDS=off` because the build foreman always runs through Grok, `FACTORY_CONTAINER_RUNTIME` or the first of `podman`, `docker` and `nerdctl` on `PATH`, `FACTORY_CONTAINER_IMAGE`, and a writable searchable `$FACTORY_WATCH_ROOT/state`) and prints names only. Grok's credential is `XAI_API_KEY` or `FACTORY_GROK_AUTH_FILE` on its own. The unit environment file sets `FACTORY_HOME_REPO` to the checkout's `owner/repo` (#390).
+
+## 2026-11-17 (a watcher host can turn building off)
+
+### Added
+
+- `FACTORY_WATCHER_BUILDS=off` makes a watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) never build: the main lane skips its build step and the build lane exits at start without taking its lock. Unset or `on` builds as before; any other value stops the watcher at start. For a host whose builds run elsewhere, such as a watcher host that cannot run the builder's container. `scripts/watcher/README.md` and `docs/runbooks/station-container.md` describe it. New `scripts/test-watcher-builds-off.sh` (#447, part of #418).
+
+## 2026-11-17 (CodeRabbit only for size/L and size/XL)
+
+### Changed
+
+- The watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) asks CodeRabbit only on `size/L` and `size/XL` pull requests, or, with no size label, ones over 200 changed lines. Smaller pull requests get no CodeRabbit triggers (review, resume, fix comments, autopilot, resolve merge conflict), and their independent review no longer waits for CodeRabbit and covers a fixed checklist instead. This is the rule the live watcher host has run since 2026-11-09, and the same size line `scripts/ready-gate.sh` already uses (#445, part of #418).
+- AGENTS.md section 10 and `agents/roles/reviewer.md` state the rule.
+
+### Fixed
+
+- On a pull request that does not get CodeRabbit, a FIX verdict and a merge conflict go straight to the Grok fix and conflict paths, once per head. The live watcher's version skipped the CodeRabbit request but still waited for it, so those pull requests stalled.
+
+### Added
+
+- `scripts/test-watcher-cr-size.sh`.
+
+## 2026-11-16 (three behaviours ported from the live watcher)
+
+### Changed
+
+- `scripts/watcher/watch.sh` and `watch.new.sh` gain three behaviours the live watcher host has run since late October and that never reached the repository (#443, part of #418):
+  - `@coderabbitai` trigger comments post with the host's own `gh` login, not the App token, because CodeRabbit ignores bots (#209). Every other comment keeps the App token.
+  - A build gets 60 turns (`GROK_MAX_TURNS=60`), up from 40.
+  - The weekly run count starts at `.period_start` in the budget file when that date is after Monday, so a mid-week budget reset takes effect.
+
+### Added
+
+- `scripts/test-watcher-ports.sh`.
+
+## 2026-11-16 (the watcher can start grok on a host that is already a sandbox)
+
+### Added
+
+- `FACTORY_GROK_ON_HOST=host-is-a-disposable-sandbox` lets the watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) start `grok` directly on a host that is itself a disposable sandbox and cannot run a container. Off by default; the exact phrase is required; only the watcher's Grok launch honours it, so stations stay container-only. Every such run is logged as `grok uncontained`. In that mode `gh` gets an empty `GH_CONFIG_DIR` (a cleared token no longer falls back to the host's `gh` login), the App settings are removed from grok's environment, deny rules cover the secrets directory, the host's `gh` config and grok's login file, and the GitHub-token rule is the container's. This is weaker than the container and the runbook says what it does not protect. New cases in `scripts/test-watcher-provider.sh` (#440, part of #418).
+
+## 2026-11-16 (run-factory playbook sets up the station container)
+
+### Fixed
+
+- `stations/run-factory.md` Step 0 now sets up the station container: it checks the proxy, exports the image, network and proxy settings (taking the image tag from `scripts/build-station-image.sh --print station`), lists each provider's credential, and says that exit 9 is a setup problem to report, not to work around. Since #426 the playbook's first station exited 9. The provider detection now looks at the credential the container will get, and the identity notes say stations write with `GH_TOKEN`, not the box's `gh` login. New case in `scripts/test-build-station-image.sh` (#438, part of #418).
+
+## 2026-11-16 (station image builds over HTTPS only)
+
+### Fixed
+
+- `containers/station/Containerfile` switches the apt sources to `https://deb.debian.org` before the first `apt-get update`. A watcher host's egress answered every plain-HTTP Debian request with `500`, so the image could not be built there. The base image has no CA certificates, so `ca-certificates` is fetched first without TLS verification (apt still checks package signatures); every later fetch is verified. New case in `scripts/test-build-station-image.sh` (#435, part of #418).
+
+## 2026-11-16 (the egress proxy survives a reboot)
+
+### Fixed
+
+- `docs/runbooks/station-container.md` starts the egress proxy as a systemd user service from the new Quadlet unit `containers/egress-proxy/factory-egress-proxy.container`, so it starts at login and is restarted if it stops. Started with a bare `podman run -d --restart unless-stopped` it did not come back after a reboot under rootless podman, which would have failed every station run at the network step. New case in `scripts/test-build-station-image.sh` (#433, part of #418).
+
+## 2026-11-15 (the watcher's Grok calls run in the station container)
+
+### Changed
+
+- `run_grok` in `scripts/watcher/watch.sh` and `watch.new.sh` starts `grok` through `scripts/station-container.sh`, never on the host. **A watcher host needs the station container set up before it takes these scripts** (`docs/runbooks/station-container.md`), or every Grok job is refused. The launcher is read from the home repo's default branch, not from a pull request's checkout (#428, part of #418).
+- GitHub token for the watcher's Grok jobs: none, except foreman, dependabot-triage and plan, whose prompts call `gh`. Those get `GH_TOKEN` by name inside the container, and only when the App is configured, so it is the bot's installation token. On the host these jobs used whatever `gh` login the host had.
+- The watcher no longer checks for `grok` on the host's `PATH`: the CLI comes from the image or from `FACTORY_GROK_BIN`.
+- The egress proxy also allows `cli-chat-proxy.grok.com`, which a Grok subscription login uses.
+- `AGENTS.md` section 7 gains one exception, set by the maintainer: the operator may set `FACTORY_GROK_AUTH_FILE` so the container mounts the Grok login file read-only.
+
+### Added
+
+- `FACTORY_GROK_BIN` and `FACTORY_GROK_AUTH_FILE` in `scripts/container-env.sh`, for a host with a Grok subscription and no `XAI_API_KEY`. `scripts/station-container.sh` takes `--rw <dir>`. New cases in `scripts/test-station-run.sh` and `scripts/test-watcher-provider.sh`.
+
+## 2026-11-15 (current gh in the station image)
+
+### Fixed
+
+- The station image installs `gh` 2.103.3 from the official release, pinned and SHA-256 verified in `scripts/build-station-image.sh`. Debian's 2.46.0 has no `gh pr checks --json`, so `scripts/ready-gate.sh` could not read checks inside the container and a reviewer's PASS did not move the issue to `factory:merge`. The image tag now carries the gh version too: `localhost/factory-station:claude-2.1.322-gh-2.103.3`. **Hosts must rebuild and export the new tag as `FACTORY_CONTAINER_IMAGE`** (#430, part of #418).
+
+## 2026-11-15 (builder container runs as the calling user under podman)
+
+### Fixed
+
+- `scripts/run-work-order.sh` starts the model child as the calling user under podman too (`--user <uid>:<gid> --userns keep-id`). It used to pass no `--user` there, so the child was root inside the container and Claude Code refused to run with approval off (`--dangerously-skip-permissions cannot be used with root/sudo privileges`). docker and nerdctl are unchanged. One existing assertion in `scripts/test-run-work-order-container.sh` changed with it: podman is now expected to get `--user` (#427, part of #418).
+
+## 2026-11-15 (stations run in the station container)
+
+### Changed
+
+- `scripts/station-run.sh` starts every provider adapter in a fresh container on the restricted network, never on the host. It needs `FACTORY_CONTAINER_IMAGE`, `FACTORY_CONTAINER_NETWORK` (and usually `FACTORY_CONTAINER_PROXY`), the provider's own credential (`CLAUDE_CODE_OAUTH_TOKEN`, `XAI_API_KEY` or an opencode key) and `GH_TOKEN` (minted when `FACTORY_GH_APP_ID` is set). Without them it exits 9 and starts nothing. **A host that runs stations must be set up first: `docs/runbooks/station-container.md`.** `--dry-run` is unaffected. Only the working tree, the start-of-run snapshot and the prompt bundle are mounted, so a read-only station can no longer reach the real checkout by absolute path. The container runs as the calling user with capabilities dropped (#424, part of #418).
+- Each adapter in `adapters/*/run.sh` refuses to start its CLI (exit 9) outside the station container. The Grok builder still hands over to `scripts/run-work-order.sh`, which starts its own container.
+- The watcher's non-Grok provider calls in `scripts/watcher/watch.sh` and `watch.new.sh` go through the new `scripts/station-container.sh`, which builds the same container. Its Grok calls are unchanged and still start `grok` on the host.
+- The runtime, image, network and proxy checks moved from `scripts/run-work-order.sh` to `scripts/container-env.sh`, shared by the builder and the stations.
+
+### Added
+
+- `scripts/station-container.sh`, `scripts/container-env.sh` and the test fixture `scripts/fixtures/fake-container-runtime.sh`. New cases in `scripts/test-station-run.sh`, `scripts/test-adapters.sh` and `scripts/test-watcher-provider.sh`.
+
+## 2026-11-15 (station image and egress proxy)
+
+### Added
+
+- `containers/station/Containerfile` and `containers/egress-proxy/` define the two images a station host needs: one with bash, git, gh, jq, python3 with PyYAML, shellcheck and the Claude Code CLI, and an allow-listing forward proxy (deny by default, `CONNECT` to port 443 on `api.anthropic.com`, `api.x.ai`, `api.github.com` and `github.com` only). `scripts/build-station-image.sh` builds both with the base images pinned by digest and the CLI by version; `--print` shows the commands. `docs/runbooks/station-container.md` is the host setup, run end to end on rootless podman on 2026-11-15. Nothing uses the images yet: `scripts/station-run.sh` still runs stations on the host. Tests in `scripts/test-build-station-image.sh` (#423, part of #418).
+
 ## 2026-11-15 (recovery time in the weekly metrics)
 
 ### Fixed

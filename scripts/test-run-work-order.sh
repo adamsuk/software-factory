@@ -1683,6 +1683,60 @@ main_src=$(declare -f main)
 [[ "$main_src" == *'build_container_command "$dir" "$fenced_order" "$llm_backend"'* ]] || fail "main does not build the container for every back-end"
 [[ "$main_src" == *'run_opencode_builder'* ]] || fail "main does not run the opencode back-end"
 
+# --- building guard ---------------------------------------------------------
+# require_building_label runs before git push. Own fake gh; the cases above
+# keep theirs.
+
+tname="building-guard"
+cat > "$GH_BIN/gh" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "${GH_LOG:?}"
+[[ "${1:-}" == "issue" && "${2:-}" == "view" ]] || exit 0
+printf '%s\n' "${GH_STATE:-OPEN}"
+printf '%s' "${GH_LABELS-}"
+[[ -z "${GH_LABELS-}" ]] || printf '\n'
+EOF
+chmod +x "$GH_BIN/gh"
+guard_case() {
+  local want=$1 state=$2 labels=$3
+  reset_gh
+  write_gate_order "acme/gh-factory" "acme/software-factory" "78"
+  GH_LABELS=$labels
+  GH_STATE=$state
+  export GH_LABELS GH_STATE
+  run_fail "$want" require_building_label
+  assert_no_pr
+}
+tname="building-guard-ready"
+guard_case 8 OPEN "$(printf '%s\n' factory:ready)"
+[[ "$captured" == *"acme/software-factory#78"* && "$captured" == *"station-post.sh pickup"* ]] \
+  || fail "guard message: $captured"
+tname="building-guard-no-label"
+guard_case 8 OPEN "$(printf '%s\n' enhancement)"
+tname="building-guard-no-labels-at-all"
+guard_case 8 OPEN ""
+tname="building-guard-building"
+guard_case 0 OPEN "$(printf '%s\n' factory:building enhancement)"
+tname="building-guard-blocked"
+guard_case 0 OPEN "$(printf '%s\n' factory:blocked)"
+tname="building-guard-closed"
+guard_case 0 CLOSED "$(printf '%s\n' factory:ready)"
+tname="building-guard-gh-fails"
+reset_gh
+write_gate_order "acme/gh-factory" "acme/software-factory" "78"
+cat > "$GH_BIN/gh" << 'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+run_fail 7 require_building_label
+tname="building-guard-placement"
+main_src=$(declare -f main)
+guard_line=$(printf '%s\n' "$main_src" | grep -n '^[[:space:]]*require_building_label;$' | head -1 | cut -d: -f1)
+push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | cut -d: -f1)
+[[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
+  || fail "require_building_label is not before git push (guard=$guard_line push=$push_line)"
+
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
 : "$title" "$issue" "$base" "$tests"

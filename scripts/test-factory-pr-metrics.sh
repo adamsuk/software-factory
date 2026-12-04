@@ -38,6 +38,8 @@ bin=$root/bin
 log=$root/gh.log
 all_json=$root/all.json
 open_json=$root/open.json
+actor_json=$root/actor.json
+actor_log=$root/gh-actor.log
 stdout_file=$root/stdout.txt
 stderr_file=$root/stderr.txt
 expected_file=$root/expected.txt
@@ -47,6 +49,28 @@ mkdir -p "$bin"
 cat > "$bin/gh" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+
+# Batched issue-comment read (user.type). Not written to GH_LOG: existing
+# cases assert that log is exactly the two `gh pr list` calls. Recorded in
+# GH_ACTOR_LOG instead. The default body is an empty list, so a login that
+# is not already a bot stays human when a case does not set a Bot fixture.
+if [[ "${1:-}" == api ]]; then
+  if [[ -n "${GH_ACTOR_LOG:-}" ]]; then
+    {
+      printf '%s\n' "$@"
+      printf '%s\n' '---'
+    } >> "$GH_ACTOR_LOG"
+  fi
+  code=${GH_ACTOR_STATUS:-0}
+  [[ "$code" == 0 ]] || exit "$code"
+  if [[ -n "${GH_ACTOR_JSON:-}" ]]; then
+    cat "$GH_ACTOR_JSON"
+  else
+    printf '%s\n' '[]'
+  fi
+  exit 0
+fi
+
 {
   printf '%s\n' "$@"
   printf '%s\n' '---'
@@ -110,11 +134,16 @@ hash -r
 
 # The fake gh reads these. They are not expanded in this file.
 # shellcheck disable=SC2034
+printf '%s\n' '[]' > "$actor_json"
+: > "$actor_log"
 export GH_LOG="$log" \
   GH_ALL_JSON="$all_json" \
   GH_OPEN_JSON="$open_json" \
+  GH_ACTOR_JSON="$actor_json" \
+  GH_ACTOR_LOG="$actor_log" \
   GH_ALL_STATUS=0 \
-  GH_OPEN_STATUS=0
+  GH_OPEN_STATUS=0 \
+  GH_ACTOR_STATUS=0
 
 tname=path
 [[ "$(command -v gh)" == "$bin/gh" ]] || fail "gh is not the fake"
@@ -126,15 +155,19 @@ done < <(type -ap gh)
 
 prepare() {
   : > "$log"
+  : > "$actor_log"
   printf '%s\n' '[]' > "$all_json"
   printf '%s\n' '[]' > "$open_json"
+  printf '%s\n' '[]' > "$actor_json"
   GH_ALL_STATUS=0
   GH_OPEN_STATUS=0
-  export GH_ALL_STATUS GH_OPEN_STATUS
+  GH_ACTOR_STATUS=0
+  export GH_ALL_STATUS GH_OPEN_STATUS GH_ACTOR_STATUS
 }
 
 run_script() {
   : > "$log"
+  : > "$actor_log"
   status=0
   "$metrics" "$@" >"$stdout_file" 2>"$stderr_file" || status=$?
 }
@@ -161,6 +194,9 @@ assert_no_mutations() {
   if grep -E -x -q 'edit|merge|create|ready' "$log"; then
     fail "gh log has a mutating subcommand"
   fi
+  if [[ -f "$actor_log" ]] && grep -E -x -q 'edit|merge|create|ready' "$actor_log"; then
+    fail "gh actor log has a mutating subcommand"
+  fi
 }
 
 write_report() {
@@ -173,6 +209,17 @@ write_report() {
   local fix=$7
   local rounds=$8
   local open_n=$9
+  # Existing callers omit these. Their fixtures have no createdAt, so the
+  # opened-in-window cohort is empty: median n/a, sample 0, omitted 0.
+  # p75 defaults to the median. That matches an empty cohort (both n/a) and
+  # a one-pull-request sample (nearest rank is the only value). A sample of
+  # two or more must pass p75: nearest rank is not the median. over-24h
+  # defaults to 0; none of the older fixtures exceed 24 hours.
+  local median=${10:-n/a}
+  local sample=${11:-0}
+  local omitted=${12:-0}
+  local p75=${13:-"$median"}
+  local over24=${14:-0}
   {
     printf '%s\n' "# Factory pull request metrics"
     printf '%s\n' "repo: ${repo_name}"
@@ -186,6 +233,11 @@ write_report() {
     printf '%s\n' "| fix attempts | ${fix} |"
     printf '%s\n' "| review rounds | ${rounds} |"
     printf '%s\n' "| open agent prs | ${open_n} |"
+    printf '%s\n' "| time to first human review hours | ${median} |"
+    printf '%s\n' "| time to first human review p75 hours | ${p75} |"
+    printf '%s\n' "| time to first human review over 24h | ${over24} |"
+    printf '%s\n' "| time to first human review sample | ${sample} |"
+    printf '%s\n' "| time to first human review omitted | ${omitted} |"
   } > "$dest"
 }
 
@@ -205,7 +257,7 @@ write_all_call() {
     printf '%s\n' --search
     printf '%s\n' "updated:>=${since_day}"
     printf '%s\n' --json
-    printf '%s\n' number,body,state,headRefName,updatedAt,reviews
+    printf '%s\n' number,body,state,headRefName,updatedAt,reviews,createdAt,comments
     printf '%s\n' ---
   } > "$dest"
 }
@@ -226,6 +278,18 @@ append_open_call() {
     printf '%s\n' number,headRefName
     printf '%s\n' ---
   } >> "$dest"
+}
+
+write_actor_call() {
+  local dest=$1
+  local repo_name=$2
+  local since_day=$3
+  {
+    printf '%s\n' api
+    printf '%s\n' --paginate
+    printf '%s\n' "/repos/${repo_name}/issues/comments?since=${since_day}T00:00:00Z&per_page=100"
+    printf '%s\n' ---
+  } > "$dest"
 }
 
 write_n_items() {
@@ -716,6 +780,1069 @@ assert_same "$stdout_file" "$expected_file" stdout
 write_all_call "$expected_log" "$default_repo" "$default_since"
 append_open_call "$expected_log" "$default_repo"
 assert_same "$log" "$expected_log" "gh log"
+
+# --- time to first human review --------------------------------------------
+# Cohort is pull requests opened in the window. Start is createdAt. The first
+# human event is the earliest review or issue comment by a non-bot user.
+# These cases fail if the metric is missing or bots count as human.
+
+# Human review, 3.0h. A later human comment must not replace it. A pull
+# request opened before the window must stay out of the sample. Login "robot"
+# is human: the [bot] check is a suffix, and is_bot false is not itself a mark.
+tname=ttfr-human-review
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 1,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/human-review",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "robot", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T03:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "robot", "is_bot": False},
+                "createdAt": "2026-10-21T05:00:00Z",
+            },
+        ],
+    },
+    {
+        "number": 2,
+        "body": "",
+        "createdAt": "2026-10-19T00:00:00Z",
+        "updatedAt": "2026-10-21T08:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-19T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+# One in-window APPROVED review. The earlier pull request's review is before since.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 3.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Human issue comment and no review, 2.5h. The earlier bot comment is not first.
+tname=ttfr-human-comment
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 3,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/human-comment",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai[bot]", "is_bot": False},
+                "createdAt": "2026-10-22T00:30:00Z",
+            },
+            {
+                "author": {"login": "pat", "is_bot": False},
+                "createdAt": "2026-10-22T02:30:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 2.5 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Only bot reviews and comments. Omitted from the median, counted on its own.
+# Review rounds still count the bot reviews; that metric is unchanged.
+tname=ttfr-only-bot
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 4,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/only-bot",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "dependabot[bot]", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T02:00:00Z",
+            },
+            {
+                "author": {"login": "coderabbitai[bot]"},
+                "state": "COMMENTED",
+                "submittedAt": "2026-10-23T03:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "software-factory-line[bot]"},
+                "createdAt": "2026-10-23T01:00:00Z",
+            },
+            {
+                "author": {"login": "renovate", "is_bot": True},
+                "createdAt": "2026-10-23T01:30:00Z",
+            },
+            {
+                "author": {"login": "octoapp", "__typename": "Bot"},
+                "createdAt": "2026-10-23T04:00:00Z",
+            },
+            {
+                "author": {"login": "github-app", "type": "Bot"},
+                "createdAt": "2026-10-23T05:00:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 n/a 0 1
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# A bot comment and a bot review are earlier than the human review. The hours
+# are to the human review (8.0), not to coderabbitai[bot] at 0.5h or any later bot.
+tname=ttfr-bot-not-first
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 5,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bot-then-human",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-24T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "dependabot[bot]", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-24T02:00:00Z",
+            },
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "COMMENTED",
+                "submittedAt": "2026-10-24T08:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "software-factory-line[bot]"},
+                "createdAt": "2026-10-24T00:30:00Z",
+            },
+            {
+                "author": {"login": "coderabbitai[bot]", "is_bot": False},
+                "createdAt": "2026-10-24T01:00:00Z",
+            },
+            {
+                "author": {"login": "renovate", "is_bot": True},
+                "createdAt": "2026-10-24T01:30:00Z",
+            },
+            {
+                "author": {"login": "octoapp", "__typename": "Bot"},
+                "createdAt": "2026-10-24T03:00:00Z",
+            },
+            {
+                "author": {"login": "github-app", "type": "Bot"},
+                "createdAt": "2026-10-24T04:00:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 8.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# 1h15m is 1.25 hours, which rounds half up to one decimal place: 1.3.
+tname=ttfr-round-half-up
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 6,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00+00:00",
+        "updatedAt": "2026-10-21T02:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:15:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 1.3 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Median of 1.0, 2.0, 6.0 and 10.0 is 4.0. Omitted: bot-only, a human review
+# timestamped before open, and a pull request whose review and comment fields
+# are not lists. Opened before the window, and opened at --until, stay out.
+# Opened at --since counts. Opened in the window with updatedAt after --until
+# still counts here, and does not count as a review round.
+tname=ttfr-median
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 10,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 11,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "pat"},
+                "createdAt": "2026-10-22T02:00:00Z",
+            },
+        ],
+    },
+    {
+        "number": 12,
+        "body": "",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "dependabot[bot]"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T01:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai[bot]"},
+                "createdAt": "2026-10-23T00:30:00Z",
+            },
+        ],
+    },
+    {
+        "number": 13,
+        "body": "",
+        "createdAt": "2026-10-19T00:00:00Z",
+        "updatedAt": "2026-10-21T08:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-19T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 14,
+        "body": "",
+        "createdAt": "2026-10-27T00:00:00Z",
+        "updatedAt": "2026-10-26T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-19T02:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 15,
+        "body": "",
+        "createdAt": "2026-10-20T00:00:00Z",
+        "updatedAt": "2026-10-20T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-20T06:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 16,
+        "body": "",
+        "createdAt": "2026-10-26T00:00:00Z",
+        "updatedAt": "2026-10-28T00:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-26T10:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 17,
+        "body": "",
+        "createdAt": "2026-10-25T10:00:00Z",
+        "updatedAt": "2026-10-25T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-25T09:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 18,
+        "body": "",
+        "createdAt": "2026-10-25T00:00:00Z",
+        "updatedAt": "2026-10-25T01:00:00Z",
+        "reviews": "nope",
+        "comments": None,
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+# Review rounds: #10, #12, #15, and #17 (updated in the window, submitted in
+# the window). #16 is updated after --until, so its review is not a round.
+# Nearest-rank p75 of 1.0, 2.0, 6.0 and 10.0 is 6.0 (rank 3 of 4). None
+# are over 24h, so that count stays 0.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 4 0 4.0 4 3 6.0 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# `gh pr list` comment authors are only {"login": "coderabbitai"}: no is_bot
+# and no [bot] suffix. A comment seconds after open must not count. The later
+# human review is the first event. A pull request whose only event is that
+# comment is omitted. CodeRabbitAI (different case, still no is_bot) is the
+# same bot. Median of 4.0h and 8.0h is 6.0h. This fails if the bare login is
+# human: the median collapses toward 0.0h.
+tname=ttfr-bare-coderabbitai
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 21,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-coderabbitai",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T04:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai"},
+                "createdAt": "2026-10-21T00:00:05Z",
+            },
+        ],
+    },
+    {
+        "number": 22,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-coderabbitai-only",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai"},
+                "createdAt": "2026-10-22T00:00:03Z",
+            },
+        ],
+    },
+    {
+        "number": 23,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-coderabbitai-case",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T08:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "CodeRabbitAI"},
+                "createdAt": "2026-10-23T00:00:05Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+# Two in-window human reviews (4.0h and 8.0h). The median is their mean,
+# 6.0h. Nearest-rank p75 of two values is the slower one, 8.0h. The
+# bot-only pull request adds none. Neither human wait is over 24h.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 6.0 2 1 8.0 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Bare dependabot, no is_bot and no [bot] suffix. Comment at +4s must not
+# count. The later human comment is first (2.5h, not 0.0h).
+tname=ttfr-bare-dependabot
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 24,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-dependabot",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "dependabot"},
+                "createdAt": "2026-10-22T00:00:04Z",
+            },
+            {
+                "author": {"login": "pat", "is_bot": False},
+                "createdAt": "2026-10-22T02:30:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 2.5 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Bare github-actions, no is_bot and no [bot] suffix. Comment at +6s must not
+# count. The later human review is first (6.0h, not 0.0h).
+tname=ttfr-bare-github-actions
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 25,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-github-actions",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada", "is_bot": False},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T06:00:00Z",
+            },
+        ],
+        "comments": [
+            {
+                "author": {"login": "github-actions"},
+                "createdAt": "2026-10-23T00:00:06Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 6.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Bare software-factory-line, no is_bot and no [bot] suffix. Comment at +8s
+# must not count. The later human comment is first (3.0h, not 0.0h).
+tname=ttfr-bare-software-factory-line
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 26,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-software-factory-line",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-24T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "software-factory-line"},
+                "createdAt": "2026-10-24T00:00:08Z",
+            },
+            {
+                "author": {"login": "pat", "is_bot": False},
+                "createdAt": "2026-10-24T03:00:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 3.0 1 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# gh pr list author is only {"login": "weekly-digest"}: not a known-bot name,
+# no [bot] suffix, no is_bot. The issue-comment read is the bot signal:
+# user.type Bot, REST login weekly-digest[bot]. A comment at +5s must not
+# count. The later human comment is first (4.0h). A pull request whose only
+# event is that App is omitted. ada is type User on the same read and still
+# counts. One paginated call covers every comment. This fails if the bare
+# login is human: the median collapses to 0.0h and the App-only pull request
+# is not omitted.
+tname=ttfr-bare-app-user-type
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 30,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-app",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-21T00:00:05Z",
+            },
+            {
+                "author": {"login": "ada"},
+                "createdAt": "2026-10-21T04:00:00Z",
+            },
+        ],
+    },
+    {
+        "number": 31,
+        "body": "",
+        "state": "OPEN",
+        "headRefName": "feature/bare-app-only",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-22T00:00:03Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+cat > "$actor_json" << 'EOF'
+[
+  {
+    "id": 9001,
+    "created_at": "2026-10-21T00:00:05Z",
+    "issue_url": "https://api.github.com/repos/acme/software-factory/issues/30",
+    "user": {"login": "weekly-digest[bot]", "type": "Bot"}
+  },
+  {
+    "id": 9002,
+    "created_at": "2026-10-22T00:00:03Z",
+    "issue_url": "https://api.github.com/repos/acme/software-factory/issues/31",
+    "user": {"login": "weekly-digest[bot]", "type": "Bot"}
+  },
+  {
+    "id": 9003,
+    "created_at": "2026-10-21T04:00:00Z",
+    "issue_url": "https://api.github.com/repos/acme/software-factory/issues/30",
+    "user": {"login": "ada", "type": "User"}
+  }
+]
+EOF
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 0 0 4.0 1 1
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+write_actor_call "$expected_log" "$default_repo" "$default_since"
+assert_same "$actor_log" "$expected_log" "gh actor log"
+assert_no_mutations
+
+# The issue-comment read failed. Exit 7, no stdout. The pr list log is unchanged.
+tname=ttfr-actor-lookup-fails
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 40,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T01:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-21T00:10:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+GH_ACTOR_STATUS=1
+export GH_ACTOR_STATUS
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 7
+assert_empty "$stdout_file" stdout
+assert_empty "$stderr_file" stderr
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+write_actor_call "$expected_log" "$default_repo" "$default_since"
+assert_same "$actor_log" "$expected_log" "gh actor log"
+assert_no_mutations
+
+# A 200 response that is not a JSON list is a failed read. Exit 7, no stdout.
+tname=ttfr-actor-lookup-not-list
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 41,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T01:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "weekly-digest"},
+                "createdAt": "2026-10-21T00:10:00Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+printf '%s\n' '{"message":"nope"}' > "$actor_json"
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 7
+assert_empty "$stdout_file" stdout
+assert_empty "$stderr_file" stderr
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+write_actor_call "$expected_log" "$default_repo" "$default_since"
+assert_same "$actor_log" "$expected_log" "gh actor log"
+assert_no_mutations
+
+# One pull request: nearest-rank p75 is that only value, the same as the median.
+# This fails if a small sample prints n/a, or if rank is off by one.
+tname=ttfr-p75-one
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 50,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T05:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 5.0 1 0 5.0 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Two pull requests, 1.0h and 10.0h. The median is their mean, 5.5h.
+# Nearest-rank p75 is the slower of the two, 10.0h, not the mean and not
+# a point interpolated between them. Neither is over 24h.
+tname=ttfr-p75-two
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 51,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 52,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "pat"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-22T10:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 5.5 2 0 10.0 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Sample of 1.0h, exactly 24h, 24h+1s, and 48h. Exactly 24h is not over.
+# 24h+1s and 48h are, so the count is 2. The bot-only pull request is
+# omitted and is not in that count. Median of the four is 24.0h (the mean
+# of exactly 24h and 24h+1s, which still prints 24.0). Nearest-rank p75 is
+# rank 3, the 24h+1s value, which also prints 24.0.
+tname=ttfr-over-24h
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 53,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T01:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 54,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-23T00:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T00:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 55,
+        "body": "",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-24T00:00:01Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-24T00:00:01Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 56,
+        "body": "",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-26T00:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-26T00:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 57,
+        "body": "",
+        "createdAt": "2026-10-25T00:00:00Z",
+        "updatedAt": "2026-10-25T01:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai"},
+                "createdAt": "2026-10-25T00:00:01Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 4 0 24.0 4 1 24.0 2
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
 
 # The reporter prints non-empty captured output and does not die on its own
 # printf. Drive fail() directly in a subshell with known captured content.

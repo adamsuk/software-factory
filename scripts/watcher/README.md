@@ -32,6 +32,12 @@ Both lanes are long-running bash processes. Each cycle ends with a 180-second cy
 - Main lane, `watch.sh`. No `LANE` override (committed default `main`). Lock `watch.lock`. Log `watch.log`.
 - Build lane, `watch.new.sh`. `LANE=build`. Lock `watch-build.lock`. Log `watch-build.log`.
 
+`FACTORY_WATCHER_BUILDS=off` makes a watcher never build: the main lane skips
+its build step and the build lane exits at start without taking its lock. Use
+it on a host whose builds run elsewhere, for example a watcher host that cannot
+run the builder's container (`docs/runbooks/station-container.md`). Unset, or
+`on`, keeps building. Any other value stops the watcher at start (#447).
+
 On the CodeRabbit resume path, the main lane skips a head that already has a review before the pause check. The build lane does that skip only when the lane is not paused. In the main loop, the main lane always calls `step_build`. The build lane calls `step_build` only when `build_lane_alive` is false. No script sources another file.
 
 ## State files
@@ -42,11 +48,13 @@ State files live under `$FACTORY_WATCH_ROOT/state/` and are not committed. That 
 
 ## Budget file
 
-The budget file is JSON at `FACTORY_BUDGET_FILE`. The watcher reads `max_grok_build_runs_per_week`, `max_grok_build_runs_per_day`, `max_runs_per_loop`, `max_coderabbit_requests_per_hour`, and `merge_protected_issues`. Budget contents are not committed.
+The budget file is JSON at `FACTORY_BUDGET_FILE`. The watcher reads `max_build_runs_per_week`, `max_build_runs_per_day`, `max_runs_per_loop`, `max_coderabbit_requests_per_hour`, `max_issues_in_flight`, and `merge_protected_issues`. The older names `max_grok_build_runs_per_week` and `max_grok_build_runs_per_day` still work: they are read only when the new name is absent. Budget contents are not committed.
+
+`max_issues_in_flight` counts open issues labelled `factory:building`, `factory:gate`, `factory:review`, or `factory:merge`, one issue once, summed over `FACTORY_REPOS`. A closed issue, or an open issue with another `factory:*` label, is not counted. When the count reaches the cap, new build claims stop. Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or a missing key means no cap. The number lives only in this budget file and is not committed.
 
 ## Ledger
 
-The ledger is a CSV at `FACTORY_LEDGER_FILE` with header `date_utc,kind,repo,issue_or_pr,grok_sessions,api_equiv_usd,result`. Ledger contents are not committed.
+The ledger is a CSV at `FACTORY_LEDGER_FILE` with header `date_utc,kind,repo,issue_or_pr,sessions,api_equiv_usd,result`. Ledgers written with the older `grok_sessions` column (`date_utc,kind,repo,issue_or_pr,grok_sessions,api_equiv_usd,result`) are still read by the metrics scripts. Ledger contents are not committed.
 
 ## Swapping a script safely
 

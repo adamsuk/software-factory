@@ -494,6 +494,33 @@ set_gate_label() {
     --add-label "factory:gate" || die 7 "could not set factory:gate"
 }
 
+# Refuse --push for an open issue that is not on factory:building. Pickup
+# (station-post.sh pickup, or the watcher's claim) must come first; without it
+# set_gate_label does nothing and the issue stays factory:ready beside an open
+# pull request. A closed issue passes; factory:blocked has its own path in
+# set_gate_label and publish_pr. A failed gh issue view exits 7; a missing
+# factory:building exits 8.
+require_building_label() {
+  local target number out state labels name building=0 blocked=0
+  target=$(field issue_repo)
+  if [[ -z "$target" ]]; then
+    target=$(field repo)
+  fi
+  number=$(field issue)
+  out=$(gh issue view "$number" --repo "$target" --json state,labels \
+    --jq '.state, (.labels[].name)') || die 7 "could not read labels"
+  state=$(printf '%s\n' "$out" | head -n 1)
+  labels=$(printf '%s\n' "$out" | tail -n +2)
+  [[ "$state" == "OPEN" ]] || return 0
+  while IFS= read -r name; do
+    [[ "$name" == "factory:building" ]] && building=1
+    [[ "$name" == "factory:blocked" ]] && blocked=1
+  done <<< "$labels"
+  if [[ "$building" -eq 0 && "$blocked" -eq 0 ]]; then
+    die 8 "${target}#${number} is not on factory:building; run station-post.sh pickup first (nothing pushed, no PR opened)"
+  fi
+}
+
 # Open or update the pull request on --push, after set_gate_label.
 # issue_repo names the issue's repository; an empty issue_repo means repo.
 # factory:blocked returns without listing, creating, or editing a pull request.
@@ -684,73 +711,11 @@ resolve_llm_backend() {
   esac
 }
 
-# The container runtime for the grok child: FACTORY_CONTAINER_RUNTIME if set
-# (it must exist), else the first of podman, docker, nerdctl on PATH. Dies 9
-# rather than falling back to running on the shared box.
-container_runtime() {
-  local runtime=${FACTORY_CONTAINER_RUNTIME:-}
-  if [[ -n $runtime ]]; then
-    command -v "$runtime" > /dev/null \
-      || die 9 "cannot start a container: FACTORY_CONTAINER_RUNTIME=$runtime not found"
-    printf '%s\n' "$runtime"
-    return 0
-  fi
-  for runtime in podman docker nerdctl; do
-    if command -v "$runtime" > /dev/null; then
-      printf '%s\n' "$runtime"
-      return 0
-    fi
-  done
-  die 9 "cannot start a container: no podman, docker or nerdctl on PATH (set FACTORY_CONTAINER_RUNTIME)"
-}
-
-# The image for the grok child. There is no default: the image has to carry
-# the grok CLI and whatever the repo's tests need, so guessing one would fail
-# later and less clearly.
-container_image() {
-  [[ -n ${FACTORY_CONTAINER_IMAGE:-} ]] \
-    || die 9 "cannot start a container: FACTORY_CONTAINER_IMAGE is not set"
-  printf '%s\n' "$FACTORY_CONTAINER_IMAGE"
-}
-
-# The network for the grok child (#382). There is no default, and the
-# runtime's ordinary networks are refused, because they can reach any host.
-# FACTORY_CONTAINER_NETWORK is either "none" or the name of a network the
-# runtime reports as internal: no route out, so the only way to another host
-# is whatever the operator attached to it (an allowlisting proxy for the model
-# API host). Dies 9 rather than starting a container that can reach anything.
-container_network() {
-  local runtime=$1 net=${FACTORY_CONTAINER_NETWORK:-} info
-  [[ -n $net ]] \
-    || die 9 "cannot start a container: FACTORY_CONTAINER_NETWORK is not set (an internal network name, or none)"
-  if [[ $net == none ]]; then
-    printf 'none\n'
-    return 0
-  fi
-  [[ $net =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
-    || die 9 "cannot start a container: FACTORY_CONTAINER_NETWORK is not a network name"
-  case "$net" in
-    host | bridge | default | private | podman | slirp4netns | pasta)
-      die 9 "cannot start a container: network $net does not restrict egress"
-      ;;
-  esac
-  info=$("$runtime" network inspect "$net" 2> /dev/null) \
-    || die 9 "cannot start a container: network $net was not found by $(basename -- "$runtime")"
-  printf '%s' "$info" | grep -Eiq '"internal"[[:space:]]*:[[:space:]]*true' \
-    || die 9 "cannot start a container: network $net is not internal, so it does not restrict egress"
-  printf '%s\n' "$net"
-}
-
-# The optional proxy for the grok child (#382): FACTORY_CONTAINER_PROXY, an
-# http(s)://host[:port] URL reachable on the restricted network. Credentials
-# in the URL are refused, because the value goes on the runtime argv.
-container_proxy() {
-  local proxy=${FACTORY_CONTAINER_PROXY:-}
-  [[ -n $proxy ]] || return 0
-  [[ $proxy =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] \
-    || die 9 "cannot start a container: FACTORY_CONTAINER_PROXY must be http(s)://host[:port] with no credentials"
-  printf '%s\n' "$proxy"
-}
+# container_runtime, container_image, container_network and container_proxy:
+# the runtime, image, restricted network and optional proxy, each exit 9 when
+# missing. Shared with scripts/station-run.sh (#424).
+# shellcheck source=scripts/container-env.sh
+source "$RWO_SCRIPT_DIR/container-env.sh"
 
 # Sets the global container_cmd array: the runtime invocation that starts the
 # builder child (any back-end, #388) in a fresh, disposable container (sandbox-no-secrets, #221).
@@ -785,10 +750,13 @@ build_container_command() {
       --env "https_proxy=$proxy" --env "http_proxy=$proxy"
     )
   fi
-  # Rootless podman maps container root to the calling user, so files written
-  # in the clone stay ours. docker and nerdctl run as root by default and
-  # would leave root-owned files for the host to commit; run as us instead.
-  [[ "$(basename -- "$runtime")" == podman ]] || container_cmd+=(--user "$(id -u):$(id -g)")
+  # Run as the calling user, never as root: files written in the clone stay
+  # ours, and Claude Code refuses to run with approval off as root (#427, seen
+  # on the first real station run). Rootless podman would otherwise map the
+  # caller to container root, so it also needs keep-id. Same as
+  # station_container_command in scripts/container-env.sh.
+  container_cmd+=(--user "$(id -u):$(id -g)")
+  [[ "$(basename -- "$runtime")" != podman ]] || container_cmd+=(--userns keep-id)
   # Each back-end gets only its own model credential, by name only: the runtime
   # copies the value from this process's environment, so it never reaches argv.
   case "$backend" in
@@ -1071,6 +1039,7 @@ main() {
 
   if $push; then
     apply_factory_gh_app_token
+    require_building_label
     git push --quiet -u origin "$branch"
     set_gate_label
     publish_pr
