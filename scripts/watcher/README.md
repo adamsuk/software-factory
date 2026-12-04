@@ -30,7 +30,7 @@ The shared settings and the `factory_*` helpers are defined once, in `factory-en
 Both lanes are long-running bash processes. Each cycle ends with a 180-second cycle sleep (`sleep 180`).
 
 - Main lane, `watch.sh`. No `LANE` override (committed default `main`). Lock `watch.lock`. Log `watch.log`.
-- Build lane, `watch.new.sh`. `LANE=build`. Lock `watch-build.lock`. Log `watch-build.log`.
+- Build lane, `watch.sh` with `LANE=build` (`watch.new.sh` is a wrapper that sets it). Lock `watch-build.lock`. Log `watch-build.log`.
 
 `FACTORY_WATCHER_BUILDS=off` makes a watcher never build: the main lane skips
 its build step and the build lane exits at start without taking its lock. Use

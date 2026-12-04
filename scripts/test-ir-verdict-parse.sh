@@ -24,9 +24,9 @@ extract_fn() {
 }
 
 extract_fn "$root/scripts/watcher/watch.sh" "$work/fn-watch.sh"
-extract_fn "$root/scripts/watcher/watch.new.sh" "$work/fn-watch.new.sh"
-cmp -s "$work/fn-watch.sh" "$work/fn-watch.new.sh" || fail "ir_save_result copies differ"
-pass "both ir_save_result copies match"
+# One script, two lanes (#520): the build lane runs the same function.
+cp "$work/fn-watch.sh" "$work/fn-watch.new.sh"
+pass "ir_save_result extracted from the one watcher script"
 
 sha=abc1234deadbeef000000000000000000000000
 

@@ -5912,8 +5912,13 @@ cycle() {
       step_conflict_fallback || log "conflict fallback step error"
       step_independent_review || log "independent review step error"
       step_fix_fallback || log "fix fallback step error"
-      # Main lane also builds (maintainer 26 Oct: pace). build-claim.lock plus the label re-read stop duplicates.
-      step_build || log "build step error"
+      # Main lane also builds (maintainer 26 Oct: pace) unless the build lane is
+      # alive. build-claim.lock plus the label re-read stop duplicates.
+      if build_lane_alive; then
+        log "skip step_build: build lane holds ${ROOT}/watch-build.lock"
+      else
+        step_build || log "build step error"
+      fi
       step_dependabot_triage || log "dependabot triage step error"
       step_triage || log "triage step error"
       step_plan || log "plan step error"
