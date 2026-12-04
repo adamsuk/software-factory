@@ -3,6 +3,26 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (risk-tier review fixes)
+
+### Fixed
+
+- The `scripts/pr-status.sh` pulls-files fallback now treats a 3000-file list as `tier=high`, matching GitHub's pagination cap, and counts file records before expanding rename names. A smaller complete list is still classified normally. TSV escapes from the compare and pulls `@tsv` filters are decoded before a path is classified, so a tab in a filename cannot hide an auth or secret name. `scripts/risk-tier.sh` matches secret and auth names against a lowercase copy of the path, so `docs/SECRETS.md` is `high`; `metrics/author-notes.md` stays `low`. New cases in `scripts/test-risk-tier.sh` and `scripts/test-pr-status.sh` cover the 3000-file cap, uppercase secret names, and `@tsv` output from both the compare and pulls filters. Existing tests: added cases only, no assertion changed (#558).
+
+## 2026-12-03 (path-based pull request risk tier)
+
+### Added
+
+- `scripts/risk-tier.sh` reads NUL-delimited changed paths and prints `low`, `medium` or `high`. The highest path wins. `high` is anything `scripts/protected-paths.sh` prints, plus `scripts/watcher/`, `containers/`, `adapters/`, and paths that name secrets or auth handling. `low` is only paths under `metrics/`, `audits/`, `postmortems/` or `docs/`, or `CHANGELOG.md`, and only when nothing under `.github/` or `agents/` changed. Anything else, including an empty path list, is `medium`. The tier is advisory ordering only: it never merges, never labels `factory:merge` and never skips review. It is computed from the factory's own checkout of the default branch, not from files in the pull request. `scripts/pr-status.sh` adds `tier=<low|medium|high>` on each pull request line, from that pull request's changed files (both names, for a rename). `agents.merge` is unchanged. New `scripts/test-risk-tier.sh` and new cases in `scripts/test-pr-status.sh` (#558).
+
+## 2026-12-03 (review-wait tail)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds the review-wait tail beside the median. `time to first human review p75 hours` is the nearest-rank 75th percentile of the same sample (rank `ceil(0.75 × n)`, counting from 1). With 1 pull request that is the only value. With 2 pull requests that is the slower of the two. An empty sample prints `n/a`. Hours use the same half-up rounding to one decimal place as the median. `time to first human review over 24h` counts sample waits strictly over 24 hours. A wait of exactly 24 hours is not counted, and omitted pull requests are not in the count. The comparison uses the unrounded duration.
+- `scripts/pr-status.sh` prints `waiting=<hours>` for an open, non-draft pull request whose checks are green and that has no human review or issue comment yet. The verdict is `waiting-human` when that unrounded wait is over the threshold. The threshold is 24 hours, or `FACTORY_REVIEW_WAIT_HOURS` when that is set. The clock is the current UTC time, or `FACTORY_REVIEW_WAIT_NOW` when that is set. Drafts and pull requests whose checks are not green are not flagged. Bot-only activity (CodeRabbit, github-actions, dependabot, software-factory-line, and the same other bot marks) is still waiting. The check lives in its own function.
+- Bot classification is one module, `scripts/author_is_bot.py`, imported by both scripts, so the two cannot keep different lists. The metrics workflow is unchanged: it already prints the script's stdout, so the new rows appear in the weekly snapshot without a workflow edit (#557).
+
 ## 2026-12-03 (ready gate reads both verdict forms)
 
 ### Fixed
