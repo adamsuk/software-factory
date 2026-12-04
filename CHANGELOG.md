@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (build foreman follows the provider)
+
+### Changed
+
+- The watcher's `foreman` (build) call site now goes through the provider seam like triage, review and plan: with `FACTORY_PROVIDER` set to `claudecode` or `opencode` it runs that adapter as the foreman role in the station container, with the orders directory mounted read-write and the same sandbox for every provider; unset or `grok` keeps the same grok command line. `scripts/watcher-preflight.sh` checks the Grok CLI and credential only for grok (or unset), and the build-step budget log and dry-run wording name the provider. The two runbooks no longer say the build foreman always runs through Grok. Tests: new foreman cases in `scripts/test-watcher-provider.sh` and `scripts/test-watcher-preflight.sh`; the maintainer-approved flip of `unprepared-claudecode-needs-grok` and `unprepared-opencode-needs-grok` (issue #405, 2026-12-04), no other existing assertion changed (#405).
+
 ## 2026-12-04 (compose watcher)
 
 ### Added

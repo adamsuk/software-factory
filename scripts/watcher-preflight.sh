@@ -51,14 +51,9 @@ check_grok() {
   fi
 }
 
-# The build foreman always calls grok, whatever FACTORY_PROVIDER is. When
-# FACTORY_WATCHER_BUILDS=off that step does not run, so a non-grok provider
-# does not need the grok CLI or credential. A grok provider still does.
-grok_for_builds=1
-if [[ ${FACTORY_WATCHER_BUILDS:-} == off ]]; then
-  grok_for_builds=0
-fi
-
+# The build foreman follows FACTORY_PROVIDER like every other station (#405),
+# so each provider is checked for its own CLI and credential only, whether
+# FACTORY_WATCHER_BUILDS is on or off.
 case $provider in
   grok)
     check_grok
@@ -68,9 +63,6 @@ case $provider in
       note_missing "claude"
     fi
     [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || note_missing "CLAUDE_CODE_OAUTH_TOKEN"
-    if [[ $grok_for_builds -eq 1 ]]; then
-      check_grok
-    fi
     ;;
   opencode)
     if ! command -v opencode > /dev/null 2>&1 && [[ $image_set -eq 0 ]]; then
@@ -78,9 +70,6 @@ case $provider in
     fi
     if [[ -z ${OPENCODE_API_KEY:-} && -z ${OPENROUTER_API_KEY:-} && -z ${OPENAI_API_KEY:-} && -z ${ANTHROPIC_API_KEY:-} ]]; then
       note_missing "OPENCODE_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY"
-    fi
-    if [[ $grok_for_builds -eq 1 ]]; then
-      check_grok
     fi
     ;;
 esac
