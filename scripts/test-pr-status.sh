@@ -851,6 +851,10 @@ grep -Fq "The tier is computed from the factory's own checkout of" "$script" \
   || fail "header does not name the factory checkout"
 grep -Fq "the default branch, not from files in the pull request" "$script" \
   || fail "header does not say the tier ignores files in the pull request"
+grep -Fq "so a list of 3000 is high: count file" "$script" \
+  || fail "header does not say a 3000-file pulls list is high"
+grep -Fq "tab, newline, carriage" "$script" \
+  || fail "header does not say @tsv escapes are decoded before classification"
 pass
 
 tname="an empty changed-file list is tier=medium, and the rest of the line is unchanged"
@@ -992,6 +996,27 @@ run_raw o/tier11
 assert_status 0
 grep -Fqx "o/tier11#42 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
   || fail "expected a spaced rename old path to stay high after decode, got: $(cat "$stdout_file")"
+pass
+
+# The compare filter also uses @tsv. Run that filter on a filename that
+# contains a real tab, then classify the filter's own output, so both API
+# filters are covered rather than only a hand-written pulls-files fixture.
+tname="the compare filter's @tsv output is decoded before classification"
+[[ -n "${JQ:-}" && -x "$JQ" ]] || fail "jq is required"
+[[ -n "${COMPARE_FILTER:-}" ]] || fail "could not read compare_files_filter from pr-status.sh"
+cmp_tsv=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{"files":[{"filename":"docs/\tauth.md","previous_filename":""}]}
+JSON
+)
+prs '[{"number":43,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier12
+compare_tsv "$cmp_tsv" o/tier12
+gql "$(gql_body "" "")" o tier12 43
+run_raw o/tier12
+assert_status 0
+grep -Fqx "o/tier12#43 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected the compare filter's escaped tab before auth to be high, got: $(cat "$stdout_file")"
+grep -Fq "repos/o/tier12/compare/main...${SHA}" "$log" \
+  || fail "did not read the compare file list"
 pass
 
 tname="a failed changed-file read exits 7 and prints no status line"

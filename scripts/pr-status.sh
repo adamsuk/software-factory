@@ -101,6 +101,8 @@
 # there, even with pagination, so a list of 3000 is high: count file
 # records before expanding rename names, and keep a smaller complete list
 # eligible for normal classification. An empty file list is medium.
+# Both the compare and pulls filters emit jq @tsv; tab, newline, carriage
+# return and backslash escapes are decoded before a path is classified.
 #
 # Exit 2: a repo argument is not owner/name shaped, or
 # FACTORY_REVIEW_WAIT_HOURS or FACTORY_REVIEW_WAIT_NOW is set and invalid.
