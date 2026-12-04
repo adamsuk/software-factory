@@ -139,6 +139,14 @@ got=$(tier "metrics/author-notes.md")
 [[ "$got" == "low" ]] || fail "author in a metrics name should stay low, got: $got"
 echo "ok: secrets and auth paths are high, and author is not auth"
 
+got=$(tier "docs/SECRETS.md")
+[[ "$got" == "high" ]] || fail "docs/SECRETS.md should be high, got: $got"
+got=$(tier "docs/AUTH.md")
+[[ "$got" == "high" ]] || fail "docs/AUTH.md should be high, got: $got"
+got=$(tier "metrics/AUTHOR-NOTES.md")
+[[ "$got" == "low" ]] || fail "AUTHOR in a metrics name should stay low, got: $got"
+echo "ok: uppercase secret and auth names are high, and AUTHOR is not AUTH"
+
 got=$(tier "docs/../scripts/watcher/watch.sh")
 [[ "$got" == "high" ]] || fail "a .. segment should be high, got: $got"
 got=$(tier "metrics/foo..bar.md")

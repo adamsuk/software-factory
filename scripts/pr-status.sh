@@ -97,7 +97,10 @@
 # at most 300 files there, so a list of 300, or a missing files array, is
 # high: a path past the cap must not lower the tier. When the pull request
 # payload has no base ref, the paginated pulls files API is the fallback.
-# It has the same previous-name field. An empty file list is medium.
+# It has the same previous-name field. GitHub returns at most 3000 files
+# there, even with pagination, so a list of 3000 is high: count file
+# records before expanding rename names, and keep a smaller complete list
+# eligible for normal classification. An empty file list is medium.
 #
 # Exit 2: a repo argument is not owner/name shaped, or
 # FACTORY_REVIEW_WAIT_HOURS or FACTORY_REVIEW_WAIT_NOW is set and invalid.
@@ -505,6 +508,39 @@ compare_files_filter='
 # shellcheck disable=SC2016
 pull_files_filter='.[] | [.filename, (.previous_filename // "")] | @tsv'
 
+# GitHub's pulls-files endpoint, including pagination, stops at 3000 files.
+PULL_FILES_CAP=3000
+
+# Decode a jq @tsv file (filename, previous filename) to NUL-delimited
+# paths. Backslash, tab, newline and CR escapes become the real characters.
+# Both names are emitted for a rename. One process covers the whole list.
+tsv_to_nul() {
+  python3 -c 'import sys
+def untsv(s):
+    out = []
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in "tnr\\":
+            out.append({"t": "\t", "n": "\n", "r": "\r", "\\": "\\"}[s[i + 1]])
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+src, dest = sys.argv[1], sys.argv[2]
+with open(src, "r", encoding="utf-8", newline="") as inf, open(dest, "wb") as outf:
+    for raw in inf:
+        line = raw.rstrip("\n").rstrip("\r")
+        parts = line.split("\t")
+        name = untsv(parts[0] if parts else "")
+        prev = untsv(parts[1] if len(parts) > 1 else "")
+        if name:
+            outf.write(name.encode("utf-8") + b"\0")
+        if prev and prev != name:
+            outf.write(prev.encode("utf-8") + b"\0")
+' "$1" "$2"
+}
+
 url_encode() {
   python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
 }
@@ -528,21 +564,27 @@ fetch_pull_files() {
 # names are passed for a rename. Returns non-zero when the classifier
 # does not print one tier word.
 tier_from_tsv() {
-  local file=$1 name prev first nul tier
+  local file=$1 first nul tier records
   if [[ -s "$file" ]]; then
     IFS= read -r first < "$file" || true
     if [[ "$first" == "#TIER truncated" ]]; then
       printf 'high\n'
       return 0
     fi
+    # Count file records before expanding rename names. A pulls-files
+    # response at GitHub's cap may have omitted a high path.
+    records=$(grep -c '^' "$file" || true)
+    records=${records//[[:space:]]/}
+    if [[ "$records" -ge "$PULL_FILES_CAP" ]]; then
+      printf 'high\n'
+      return 0
+    fi
   fi
   nul=$(mktemp "${tmp}/tier-nul.XXXXXX") || return 1
-  while IFS=$'\t' read -r name prev || [[ -n "${name:-}${prev:-}" ]]; do
-    [[ -n "$name" ]] && printf '%s\0' "$name" >> "$nul"
-    if [[ -n "$prev" && "$prev" != "$name" ]]; then
-      printf '%s\0' "$prev" >> "$nul"
-    fi
-  done < "$file"
+  tsv_to_nul "$file" "$nul" || {
+    rm -f "$nul"
+    return 1
+  }
   tier=$("$risk_tier_sh" < "$nul") || {
     rm -f "$nul"
     return 1

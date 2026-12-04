@@ -36,6 +36,9 @@ protected_sh=$script_dir/protected-paths.sh
 # the word "authentication", so a low path that merely says "author" stays
 # low. token, secret, credential, password, passwd, oauth, api key and
 # private key match inside a file name. Key and env material matches too.
+# secret_high is matched against a lowercase copy of the path so an
+# uppercase name such as docs/SECRETS.md is high; other rules still see
+# the original path, and metrics/author-notes.md stays low.
 secret_high='[Ss]ecret|[Cc]redential|[Pp]assword|[Pp]asswd|[Tt]oken|[Oo]auth|[Aa][Pp][Ii][-_]?[Kk]ey|[Pp]rivate[-_]?[Kk]ey|(^|[^A-Za-z])[Aa]uth(entication)?([^A-Za-z]|$)|(^|/)[^/]*\.(pem|key|p12|pfx)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_dsa|id_ecdsa|id_ed25519)([^/]*)$|(^|/)hosts\.yml$|(^|/)\.netrc$|(^|/)credentials\.json$|(^|/)(\.factory-secrets|secrets|\.secrets)(/|$)'
 extra_high='^(scripts/watcher|containers|adapters)(/|$)'
 low_tree='^(metrics|audits|postmortems|docs)/'
@@ -70,7 +73,8 @@ while IFS= read -r -d '' path; do
     printf 'high\n'
     exit 0
   fi
-  if [[ "$path" =~ $extra_high || "$path" =~ $secret_high ]]; then
+  path_lc=${path,,}
+  if [[ "$path" =~ $extra_high || "$path_lc" =~ $secret_high ]]; then
     printf 'high\n'
     exit 0
   fi

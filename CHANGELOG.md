@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (risk-tier review fixes)
+
+### Fixed
+
+- The `scripts/pr-status.sh` pulls-files fallback now treats a 3000-file list as `tier=high`, matching GitHub's pagination cap, and counts file records before expanding rename names. A smaller complete list is still classified normally. TSV escapes from the compare and pulls `@tsv` filters are decoded before a path is classified, so a tab in a filename cannot hide an auth or secret name. `scripts/risk-tier.sh` matches secret and auth names against a lowercase copy of the path, so `docs/SECRETS.md` is `high`; `metrics/author-notes.md` stays `low`. New cases in `scripts/test-risk-tier.sh` and `scripts/test-pr-status.sh`. Existing tests: added cases only, no assertion changed (#558).
+
 ## 2026-12-03 (path-based pull request risk tier)
 
 ### Added

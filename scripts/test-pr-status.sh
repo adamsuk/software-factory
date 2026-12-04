@@ -956,6 +956,44 @@ grep -Fqx "o/tier6#37 author=acme head=${SHA:0:7} checks=none reviews=- threads=
   || fail "expected a truncated file list to be high, got: $(cat "$stdout_file")"
 pass
 
+tname="a pulls-files list at the 3000-file cap is tier=high, 2999 low files stay low"
+prs '[{"number":39,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier8
+python3 -c 'import sys; sys.stdout.write("metrics/a.md\t\n" * 3000)' > "$root/files-o_tier8-39.tsv"
+gql "$(gql_body "" "")" o tier8 39
+run_raw o/tier8
+assert_status 0
+grep -Fqx "o/tier8#39 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected 3000 pull-file records to be high, got: $(cat "$stdout_file")"
+prs '[{"number":40,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier9
+python3 -c 'import sys; sys.stdout.write("metrics/a.md\t\n" * 2999)' > "$root/files-o_tier9-40.tsv"
+gql "$(gql_body "" "")" o tier9 40
+run_raw o/tier9
+assert_status 0
+grep -Fqx "o/tier9#40 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=low" "$stdout_file" \
+  || fail "expected 2999 low pull-file records to stay low, got: $(cat "$stdout_file")"
+pass
+
+# jq @tsv escapes a tab in a filename as the two characters \t. The
+# classifier must see the real tab so docs/<tab>auth.md is high, not low.
+tname="a TSV-escaped tab in a path is decoded before classification"
+prs '[{"number":41,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier10
+pr_files $'docs/\\tauth.md\t' o/tier10 41
+gql "$(gql_body "" "")" o tier10 41
+run_raw o/tier10
+assert_status 0
+grep -Fqx "o/tier10#41 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a TSV-escaped tab before auth to be high, got: $(cat "$stdout_file")"
+# A rename still passes both names after decode. The new name is low;
+# the old watcher path, with a space, keeps the tier high.
+prs '[{"number":42,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier11
+pr_files $'docs/new name.md\tscripts/watcher/old name.sh' o/tier11 42
+gql "$(gql_body "" "")" o tier11 42
+run_raw o/tier11
+assert_status 0
+grep -Fqx "o/tier11#42 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a spaced rename old path to stay high after decode, got: $(cat "$stdout_file")"
+pass
+
 tname="a failed changed-file read exits 7 and prints no status line"
 prs '[{"number":38,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier7
 compare_fail o/tier7
