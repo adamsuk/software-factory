@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (watcher working hours from an env var)
+
+### Added
+
+- `FACTORY_WATCH_HOURS` (`HH-HH`, Europe/London, start inclusive, end exclusive, `24` allowed as the end) sets the watcher's working-hours window for both lanes, `board-sync.sh` and `autopush.sh`, through shared helpers in `scripts/watcher/factory-env.sh`. Unset or empty keeps `07-24`. An invalid value fails `scripts/watcher-preflight.sh` (the compose entrypoint exits 66) and fails closed in the watcher. Log, status and header text show the configured window instead of the hard-coded one. New `scripts/test-watcher-hours.sh` and preflight cases; existing tests: added cases only, no assertion changed (#587).
+
 ## 2026-12-04 (appended tests are not a protected-path hit)
 
 ### Fixed
