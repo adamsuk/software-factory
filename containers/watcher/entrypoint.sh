@@ -36,6 +36,14 @@ token=$(bash "$root/scripts/gh-app-token.sh" 2> /dev/null) || token=""
 export GH_TOKEN=$token
 unset token
 
+# A git identity for commits in any clone (#581). The image has no .gitconfig,
+# so without this a build commits nothing. Same identity watch.sh sets on its
+# own clones; an identity the operator already set (environment) wins.
+export GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-${GIT_COMMITTER_NAME:-factory-watch}}
+export GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-${GIT_COMMITTER_EMAIL:-factory-watch@users.noreply.github.com}}
+export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME}
+export GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-$GIT_AUTHOR_EMAIL}
+
 LANE=${LANE:-main}
 case $LANE in
   main | build) ;;

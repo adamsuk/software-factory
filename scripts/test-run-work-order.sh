@@ -1737,6 +1737,51 @@ push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | c
 [[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
   || fail "require_building_label is not before git push (guard=$guard_line push=$push_line)"
 
+# --- identity is checked in the clone the commit happens in (#581) -----------
+# No global identity, a caller directory with a local one: the old up-front
+# check passed here and the commit failed after the whole build.
+tname="clone-identity-checked-before-builder"
+id_dir=$ROOT/ident
+mkdir -p "$id_dir/bin" "$id_dir/ws"
+new_repo "$id_dir/origin-src"
+echo x > "$id_dir/origin-src/f"
+git -C "$id_dir/origin-src" add f
+git -C "$id_dir/origin-src" commit -q -m init
+git clone -q --bare "$id_dir/origin-src" "$id_dir/origin.git"
+cat > "$id_dir/bin/gh" << EOF
+#!/usr/bin/env bash
+# gh repo clone <repo> <dir> -- --quiet
+[[ "\$1 \$2" == "repo clone" ]] && exec git clone -q "$id_dir/origin.git" "\$4"
+exit 0
+EOF
+for b in grok claude; do
+  printf '#!/usr/bin/env bash\ntouch "%s/builder-ran"\nexit 0\n' "$id_dir" > "$id_dir/bin/$b"
+done
+chmod +x "$id_dir/bin/gh" "$id_dir/bin/grok" "$id_dir/bin/claude"
+cat > "$id_dir/order.md" << 'ORDER'
+---
+repo: owner/repo
+issue: 5
+title: "fix: x"
+branch: factory/5-x
+base: main
+test_command: "true"
+---
+
+## Goal
+x
+ORDER
+new_repo "$id_dir/caller"
+code=0
+out=$(cd "$id_dir/caller" && env -i PATH="$id_dir/bin:$ORIG_PATH" HOME="$HOME" \
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 \
+  GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true \
+  FACTORY_WORKSPACE="$id_dir/ws" FACTORY_CONTAINER_IMAGE=fake-image:test \
+  bash "$here/run-work-order.sh" "$id_dir/order.md" 2>&1) || code=$?
+assert_eq "$code" 2
+[[ "$out" == *"set git user.name and user.email"* ]] || fail "missing identity message: $out"
+[[ ! -e "$id_dir/builder-ran" ]] || fail "the builder ran without an identity"
+
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
 : "$title" "$issue" "$base" "$tests"

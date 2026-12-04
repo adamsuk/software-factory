@@ -860,6 +860,13 @@ check_secrets_dir_perms() {
   fi
 }
 
+# The commit happens in the work-order clone, not in the directory the run was
+# started from, so check the identity there (#581). Called inside the clone,
+# before the builder, so a missing identity costs no build time.
+require_commit_identity() {
+  git var GIT_COMMITTER_IDENT > /dev/null 2>&1 || die 2 "set git user.name and user.email (the identity agent commits use)"
+}
+
 main() {
   local push=false
   if [[ "${1:-}" == "--push" ]]; then push=true; shift; fi
@@ -900,6 +907,7 @@ main() {
   else
     git switch --quiet -c "$branch" "origin/$base"
   fi
+  require_commit_identity
   start=$(git rev-parse HEAD)
 
   # Built once, from the just-cloned $order; both backends read this file,
