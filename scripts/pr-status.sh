@@ -22,7 +22,8 @@
 #     checks=<green|pending|none|failing(name,name,...)> \
 #     reviews=<login:STATE,...|-> threads=<n> \
 #     [waiting=<hours>] \
-#     verdict=<failing-ci|open-threads|changes-requested|pending|needs-review|ready|waiting-human>
+#     verdict=<failing-ci|open-threads|changes-requested|pending|needs-review|ready|waiting-human> \
+#     tier=<low|medium|high>
 #
 # checks is classified from `gh pr checks` against the pull request base
 # branch's `required_checks` list in `.github/factory.yml` (read the same
@@ -84,6 +85,25 @@
 # github-actions, dependabot, and software-factory-line do not count as a
 # human look.
 #
+# tier is advisory ordering only. It never merges, never labels
+# factory:merge, and never skips review. A person still approves every
+# pull request. The tier is computed from the factory's own checkout of
+# the default branch, not from files in the pull request: scripts/risk-tier.sh
+# beside this script classifies the changed paths, and that copy is the
+# one in this checkout. The pull request only supplies the path list.
+# agents.merge is not read or changed. Changed paths come from the compare
+# API (repos/{repo}/compare/{base}...{head}), which includes a rename's
+# previous name; both names are passed to the classifier. GitHub returns
+# at most 300 files there, so a list of 300, or a missing files array, is
+# high: a path past the cap must not lower the tier. When the pull request
+# payload has no base ref, the paginated pulls files API is the fallback.
+# It has the same previous-name field. GitHub returns at most 3000 files
+# there, even with pagination, so a list of 3000 is high: count file
+# records before expanding rename names, and keep a smaller complete list
+# eligible for normal classification. An empty file list is medium.
+# Both the compare and pulls filters emit jq @tsv; tab, newline, carriage
+# return and backslash escapes are decoded before a path is classified.
+#
 # Exit 2: a repo argument is not owner/name shaped, or
 # FACTORY_REVIEW_WAIT_HOURS or FACTORY_REVIEW_WAIT_NOW is set and invalid.
 # No gh call, no stdout.
@@ -92,9 +112,12 @@
 # The only gh calls are read-only: `gh pr list`, `gh pr checks`,
 # `gh api -H ... contents/.github/factory.yml` (best-effort, it never exits
 # 7: a confirmed-missing file falls back to judging every check, any other
-# failed read reports pending instead), and `gh api graphql` (reviews,
+# failed read reports pending instead), `gh api graphql` (reviews,
 # reviewThreads, and the separate review-wait query for isDraft, createdAt,
-# review authors, and issue comments).
+# review authors, and issue comments), and one changed-file read per pull
+# request (`gh api repos/.../compare/...` or, with no base ref,
+# `gh api --paginate repos/.../pulls/.../files`). A failed changed-file
+# read exits 7. It never labels factory:merge.
 set -euo pipefail
 
 export LC_ALL=C
@@ -466,6 +489,153 @@ if parsed.tzinfo is None:
 ' "$review_wait_now" || die 2 "FACTORY_REVIEW_WAIT_NOW must be a UTC instant"
 fi
 
+# --- risk tier --------------------------------------------------------------
+# Own functions so this block can merge beside other edits to the pull
+# request loop and the status-line classifier (#534, #557). The loop calls
+# record_pr_tier once. emit_with_tiers appends tier= after the line is built.
+# The classifier is scripts/risk-tier.sh beside this file, never a copy
+# taken from the pull request.
+
+risk_tier_sh=${BASH_SOURCE[0]%/*}/risk-tier.sh
+
+# shellcheck disable=SC2016
+compare_files_filter='
+  if (.files | type) != "array" or (.files | length) >= 300 then
+    "#TIER truncated"
+  else
+    .files[] | [.filename, (.previous_filename // "")] | @tsv
+  end
+'
+
+# shellcheck disable=SC2016
+pull_files_filter='.[] | [.filename, (.previous_filename // "")] | @tsv'
+
+# GitHub's pulls-files endpoint, including pagination, stops at 3000 files.
+PULL_FILES_CAP=3000
+
+# Decode a jq @tsv file (filename, previous filename) to NUL-delimited
+# paths. Backslash, tab, newline and CR escapes become the real characters.
+# Both names are emitted for a rename. One process covers the whole list.
+tsv_to_nul() {
+  python3 -c 'import sys
+def untsv(s):
+    out = []
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in "tnr\\":
+            out.append({"t": "\t", "n": "\n", "r": "\r", "\\": "\\"}[s[i + 1]])
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+src, dest = sys.argv[1], sys.argv[2]
+with open(src, "r", encoding="utf-8", newline="") as inf, open(dest, "wb") as outf:
+    for raw in inf:
+        line = raw.rstrip("\n").rstrip("\r")
+        parts = line.split("\t")
+        name = untsv(parts[0] if parts else "")
+        prev = untsv(parts[1] if len(parts) > 1 else "")
+        if name:
+            outf.write(name.encode("utf-8") + b"\0")
+        if prev and prev != name:
+            outf.write(prev.encode("utf-8") + b"\0")
+' "$1" "$2"
+}
+
+url_encode() {
+  python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+}
+
+# Compare file list as TSV (filename, previous filename). A truncated list
+# is the single line "#TIER truncated".
+fetch_compare_files() {
+  local repo=$1 base=$2 head=$3 base_q head_q
+  base_q=$(url_encode "$base") || return 1
+  head_q=$(url_encode "$head") || return 1
+  gh api "repos/${repo}/compare/${base_q}...${head_q}" --jq "$compare_files_filter"
+}
+
+# Paginated pulls file list, same two columns, for a payload with no base ref.
+fetch_pull_files() {
+  local repo=$1 number=$2
+  gh api --paginate "repos/${repo}/pulls/${number}/files" --jq "$pull_files_filter"
+}
+
+# Print low|medium|high for a TSV file of name and previous name. Both
+# names are passed for a rename. Returns non-zero when the classifier
+# does not print one tier word.
+tier_from_tsv() {
+  local file=$1 first nul tier records
+  if [[ -s "$file" ]]; then
+    IFS= read -r first < "$file" || true
+    if [[ "$first" == "#TIER truncated" ]]; then
+      printf 'high\n'
+      return 0
+    fi
+    # Count file records before expanding rename names. A pulls-files
+    # response at GitHub's cap may have omitted a high path.
+    records=$(grep -c '^' "$file" || true)
+    records=${records//[[:space:]]/}
+    if [[ "$records" -ge "$PULL_FILES_CAP" ]]; then
+      printf 'high\n'
+      return 0
+    fi
+  fi
+  nul=$(mktemp "${tmp}/tier-nul.XXXXXX") || return 1
+  tsv_to_nul "$file" "$nul" || {
+    rm -f "$nul"
+    return 1
+  }
+  tier=$("$risk_tier_sh" < "$nul") || {
+    rm -f "$nul"
+    return 1
+  }
+  rm -f "$nul"
+  case "$tier" in
+    low|medium|high) printf '%s\n' "$tier" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Cache the tier for one pull request under $tmp. Returns non-zero when
+# the changed-file read fails.
+record_pr_tier() {
+  local repo=$1 number=$2 base=$3 head=$4
+  local key dest tsv tier
+  key=${repo//\//__}
+  dest="$tmp/tier-${key}-${number}"
+  tsv="$tmp/tier-src-${key}-${number}.tsv"
+  if [[ -n "$base" && -n "$head" ]]; then
+    fetch_compare_files "$repo" "$base" "$head" > "$tsv" || return 1
+  else
+    fetch_pull_files "$repo" "$number" > "$tsv" || return 1
+  fi
+  tier=$(tier_from_tsv "$tsv") || return 1
+  printf '%s\n' "$tier" > "$dest"
+}
+
+# Append tier=<low|medium|high> to each status line. The tier files were
+# written by record_pr_tier for the same repo and number.
+emit_with_tiers() {
+  local line ref repo number key tier_file tier
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    ref=${line%% *}
+    repo=${ref%%#*}
+    number=${ref##*#}
+    key=${repo//\//__}
+    tier_file="$tmp/tier-${key}-${number}"
+    [[ -f "$tier_file" ]] || die 7 "no risk tier for ${repo}#${number}"
+    IFS= read -r tier < "$tier_file" || die 7 "no risk tier for ${repo}#${number}"
+    case "$tier" in
+      low|medium|high) ;;
+      *) die 7 "bad risk tier for ${repo}#${number}" ;;
+    esac
+    printf '%s tier=%s\n' "$line" "$tier"
+  done < "$1"
+}
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -574,6 +744,8 @@ sys.exit(0 if isinstance(data, list) else 1)' "$checks_file" 2> /dev/null; then
     done
 
     fetch_review_wait "$repo" "$number" "$idx"
+    record_pr_tier "$repo" "$number" "$base" "$head" \
+      || die 7 "could not read changed files for $repo#$number"
 
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$repo" "$number" "$head" "$author" "$idx" \
@@ -583,7 +755,8 @@ sys.exit(0 if isinstance(data, list) else 1)' "$checks_file" 2> /dev/null; then
   idx=$((idx + 1))
 done
 
-python3 - "$tmp" "$manifest" "$scripts_dir" "$review_wait_hours" "$review_wait_now" << 'PY' || exit 7
+status_lines=$tmp/status-lines.txt
+python3 - "$tmp" "$manifest" "$scripts_dir" "$review_wait_hours" "$review_wait_now" > "$status_lines" << 'PY' || exit 7
 import json
 import os
 import re
@@ -847,3 +1020,4 @@ for repo, number, head, author, idx, reviews_extra, threads_extra in rows:
     )
     print(line)
 PY
+emit_with_tiers "$status_lines"
