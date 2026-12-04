@@ -770,6 +770,15 @@ build_container_command() {
   container_cmd+=("$image")
 }
 
+# Mount one host file read-only at its own path, ahead of the image (the last
+# element of container_cmd), so the container can read it (#506). No-op when
+# container_cmd is empty.
+add_container_ro_file() {
+  local file=$1 n=${#container_cmd[@]}
+  ((n)) || return 0
+  container_cmd=("${container_cmd[@]:0:n-1}" --volume "$file:$file:ro" "${container_cmd[n-1]}")
+}
+
 # The opencode back-end (#388). Same shape as the claude branch in main: the
 # rules-plus-order prompt is a file attached with --file, the env is scrubbed of
 # the box's credentials (the model key it needs is forwarded into the container
@@ -970,6 +979,14 @@ main() {
       claude_prompt="$dir.claude-prompt.txt"
       secrets_deny=$(secrets_deny_rule) || die 2 "could not resolve the secrets directory"
       { cat "$rules"; printf '\n\n'; cat "$fenced_order"; } > "$claude_prompt"
+      # The prompt is a sibling of the clone, so the container (which mounts only
+      # $dir and the order) cannot see it: mount that one file read-only, ahead
+      # of the image (the last element of container_cmd) (#506). The sibling
+      # stays out of the clone, so it is never committed or pushed. Inside the
+      # container, run the image's own claude by name: the host path from
+      # `command -v` is not in the image. The host check above stays for early failure.
+      add_container_ro_file "$claude_prompt"
+      claude_bin=${claude_bin##*/}
       # shellcheck disable=SC2016  # $1.."$5" below expand in the inner bash -c, not this script
       "${container_cmd[@]}" \
         env -u GH_TOKEN -u GITHUB_TOKEN \

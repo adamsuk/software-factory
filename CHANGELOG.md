@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (claude back-end prompt in the container)
+
+### Fixed
+
+- `scripts/run-work-order.sh` with `FACTORY_PROVIDER=claudecode` failed inside the builder container: the prompt file, a sibling of the clone, was not mounted, and the host-resolved `claude` path is not in the station image. The prompt is now mounted read-only at its own path (still outside the clone, so never committed), and the container runs the image's own `claude` by name; the host `command -v` check stays for early failure. New case `claude-container-prompt-mounted` in `scripts/test-run-work-order-llm.sh` uses a fake container runtime. Existing tests: added a case only, no assertion changed (#506).
+
 ## 2026-12-04 (one watcher script)
 
 ### Changed

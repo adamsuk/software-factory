@@ -481,4 +481,56 @@ FACTORY_SECRETS_DIR=$missing_dir check_secrets_dir_perms
 [[ ! -e "$missing_dir" ]] || fail "check_secrets_dir_perms created $missing_dir"
 
 PATH=$ORIG_PATH
+# --- the prompt is readable inside the container, and the image's claude runs (#506)
+# A fake runtime records its argv, then runs everything after the image name
+# (the inner env/bash -c command) on the host, so the real block is exercised.
+
+tname="claude-container-prompt-mounted"
+work=$ROOT/claude-container
+mkdir -p "$work/bin" "$work/clone"
+dir=$work/clone
+rules=$work/AGENTS.md
+printf '%s\n' 'RULES_MARKER_TEXT' > "$rules"
+fenced_order=$work/fenced-order.md
+printf '%s\n' 'do the thing' > "$fenced_order"
+cat > "$work/bin/fakert" << 'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKERT_ARGV"
+while [[ $# -gt 0 && $1 != fake-image:test ]]; do shift; done
+shift
+exec "$@"
+MOCK
+cat > "$work/bin/claude" << 'MOCK'
+#!/usr/bin/env bash
+cat > "$CLAUDE_STDIN_DUMP"
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.1}'
+MOCK
+chmod +x "$work/bin/fakert" "$work/bin/claude"
+FAKERT_ARGV=$work/argv.txt CLAUDE_STDIN_DUMP=$work/stdin.txt
+export FAKERT_ARGV CLAUDE_STDIN_DUMP
+(
+  gh_config_dir=$work/ghconfig
+  mkdir -p "$gh_config_dir"
+  # A host path for claude: the image's own claude is run by name instead.
+  claude_bin=$work/bin/claude
+  container_cmd=(fakert run --rm --volume "$dir:$dir" fake-image:test)
+  PATH="$work/bin:$ORIG_PATH"
+  export PATH
+  status=0
+  eval "$claude_block"
+) || fail "claude block eval failed"
+prompt="$dir.claude-prompt.txt"
+grep -qxF -- "$prompt:$prompt:ro" "$work/argv.txt" \
+  || fail "the claude prompt file is not mounted read-only into the container"
+mount_line=$(grep -nxF -- "$prompt:$prompt:ro" "$work/argv.txt" | cut -d: -f1)
+image_line=$(grep -nxF -- "fake-image:test" "$work/argv.txt" | cut -d: -f1)
+((mount_line < image_line)) || fail "the prompt mount comes after the image, so it is not a runtime option"
+grep -qxF -- "--volume" "$work/argv.txt" || fail "no --volume option"
+[[ "$(sed -n "$((mount_line - 1))p" "$work/argv.txt")" == "--volume" ]] \
+  || fail "the prompt mount is not preceded by --volume"
+grep -qxF -- "$work/bin/claude" "$work/argv.txt" \
+  && fail "the host claude path reached the container command"
+grep -qxF -- "claude" "$work/argv.txt" || fail "the container does not run claude by name"
+grep -qF "RULES_MARKER_TEXT" "$work/stdin.txt" || fail "claude did not read the prompt"
+
 echo "ok  run-work-order llm backend tests"
