@@ -1642,10 +1642,15 @@ run_grok() {
     # adapter is in cwd. The role is foreman, the planning station that writes
     # (stations/README.md, "Which roles may write"); intake is read-only.
     plan) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
+    # foreman (#405): the build foreman writes a work order from a fresh
+    # home-repo clone, so, like plan, the adapter is in cwd and the role is
+    # foreman. The orders directory is mounted read-write below, for every
+    # provider, and the sandbox and deny rules are the same for all of them.
+    foreman) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
   esac
   if [[ $provider != grok ]]; then
     adapter="${adapter_root}/adapters/${provider}/run.sh"
-    if [[ ! -f $adapter && $kind != triage && $kind != plan ]]; then
+    if [[ ! -f $adapter && $kind != triage && $kind != plan && $kind != foreman ]]; then
       adapter_root=$(ensure_work_clone "$HOME_REPO" 2>/dev/null) || adapter_root=""
       adapter="${adapter_root}/adapters/${provider}/run.sh"
     fi
@@ -1673,10 +1678,10 @@ run_grok() {
   # The plan prompt files issues with gh whichever provider runs it (#404), so
   # plan gets the token for every provider; the other two stay grok-only.
   case $kind in
-    foreman|dependabot-triage)
+    dependabot-triage)
       [[ $provider != grok || -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
       ;;
-    plan)
+    foreman|plan)
       [[ -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
       ;;
   esac
@@ -1802,6 +1807,10 @@ run_grok() {
     fi
     local -a gh_fwd=()
     (( ! grok_gh_token )) || gh_fwd=(--forward GH_TOKEN)
+    if [[ $kind == foreman ]]; then
+      mkdir -p "$ORDERS"
+      gh_fwd+=(--rw "$ORDERS")
+    fi
     grok_cmd=(bash "$in_container" --provider "$provider" --workdir "$cwd" --forward FACTORY_MODEL ${gh_fwd[@]+"${gh_fwd[@]}"}
       --ro "$adapter_root" --ro "$prompt_file" --
       bash "$adapter" --role "$role" --prompt "$prompt_file" --workdir "$cwd" --repo "$repo" --issue "$ref")
@@ -4608,12 +4617,12 @@ step_build() {
       continue
     fi
     if ! grok_job_available 2 "$repo" "$num"; then
-      log "defer build ${repo}#${num} (needs 2 grok runs: foreman + wrapper)"
+      log "defer build ${repo}#${num} (needs 2 ${FACTORY_PROVIDER:-grok} runs: foreman + wrapper)"
       grok_stop_step && return 0
       continue
     fi
     if (( DRY )); then
-      note "DRY-RUN would build ${repo}#${num} target ${target}: label factory:building, clone software-factory main, grok a work order to ${ORDERS}/${slug}-${num}.md from agents/roles/foreman.md, run scripts/run-work-order.sh --push, open a PR if needed, comment @coderabbitai review, label factory:review"
+      note "DRY-RUN would build ${repo}#${num} target ${target}: label factory:building, clone software-factory main, run ${FACTORY_PROVIDER:-grok} to write a work order to ${ORDERS}/${slug}-${num}.md from agents/roles/foreman.md, run scripts/run-work-order.sh --push, open a PR if needed, comment @coderabbitai review, label factory:review"
       mark_grok_job "$repo" "$num" 2
       continue
     fi
@@ -4752,10 +4761,10 @@ step_build() {
       note "build done ${repo}#${num} -> ${wo_repo}#${pr_num:-?} factory:review"
       continue
     else
-      log "foreman grok did not produce a work order for ${repo}#${num}"
+      log "foreman run did not produce a work order for ${repo}#${num}"
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
-        "${repo}#${num} foreman grok did not write ${order}." || true
+        "${repo}#${num} foreman run did not write ${order}." || true
       # A grok start already took the slot. If grok never started, stop so
       # one missing CLI does not block every ready issue.
       if [[ -n ${GROK_TARGETS["${repo}#${num}"]:-} ]]; then

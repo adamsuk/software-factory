@@ -43,7 +43,7 @@ The images are linux/amd64: the station and watcher images download the amd64
 | --- | --- |
 | `FACTORY_GH_APP_ID`, `FACTORY_GH_APP_INSTALLATION_ID` | `containers/watcher/.env` |
 | The App's private key | A file on the host, outside the repository, mode 0600. Put its path in `FACTORY_GH_APP_KEY_HOST_FILE`; compose mounts it read-only at `/run/secrets/gh-app-key.pem`, and `FACTORY_GH_APP_KEY_FILE` points there inside the containers. |
-| `XAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the other provider credentials | `containers/watcher/.env`, only the ones your provider needs (`docs/runbooks/local-watcher.md`) |
+| `XAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the other provider credentials | `containers/watcher/.env`, only the ones your provider needs (`docs/runbooks/local-watcher.md`). Builds follow `FACTORY_PROVIDER` too, so with `claudecode` or `opencode` no Grok credential is needed |
 | Repos and approver | `FACTORY_HOME_REPO`, `FACTORY_REPOS`, `FACTORY_APPROVER_LOGIN`, `FACTORY_BLOCKED_OWNERS` in `.env` |
 
 `.env` and `*.pem` are git-ignored. `.env.example` lists every name with no

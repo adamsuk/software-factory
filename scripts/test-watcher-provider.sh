@@ -174,7 +174,7 @@ ENDGROK
   printf '%s\n' 'review this' > "$w/prompt.txt"
   # The plan call site's cwd is a fresh home-repo clone (#404), so its adapter is
   # in cwd, unlike review's target checkout.
-  if [[ $kind == plan ]]; then
+  if [[ $kind == plan || $kind == foreman ]]; then
     mkdir -p "$w/target/scripts" "$w/target/agents/roles"
     cp "$root/scripts/container-env.sh" "$root/scripts/station-container.sh" "$w/target/scripts/"
     cp -R "$root/adapters" "$w/target/adapters"
@@ -264,6 +264,33 @@ for lane in watch watch.new; do
     [[ $got == "$expect" ]] || fail "$lane: the grok command line for plan changed: [$got]"
     grep -Fq -- '--env GH_TOKEN' "$w/calls/runtime.log" || fail "$lane: plan on grok lost the bot token"
     echo "ok: $lane plan still calls grok with the same command line, FACTORY_PROVIDER='${p:-unset}'"
+  done
+done
+# Foreman (build) call site (#405). Same shape as plan: a fresh home-repo clone,
+# so the adapter is the one in cwd and the role is foreman. The orders
+# directory is mounted read-write, as it is for grok.
+for lane in watch watch.new; do
+  w=$(GROK_TEST_GH_TOKEN=ghs_test-gh-token GROK_TEST_APP_ID=1 run_kind_case "$lane" claudecode foreman "cc-foreman" no)
+  [[ -s $w/calls/claude.calls ]] || fail "$lane: foreman under claudecode did not run the adapter ($(tail -3 "$w/out.log" 2>/dev/null))"
+  [[ ! -e $w/calls/grok.calls ]] || fail "$lane: grok ran for foreman under claudecode"
+  grep -Fq 'You are the foreman station' "$w/calls/claude.stdin" || fail "$lane: foreman did not use the foreman role"
+  grep -Fq 'review this' "$w/calls/claude.stdin" || fail "$lane: foreman prompt did not reach the provider"
+  [[ $(wc -l < "$w/calls/runtime.log") -eq 1 ]] || fail "$lane: foreman did not start the adapter through the container runtime"
+  grep -Fq -- "--volume $w/target:$w/target " "$w/calls/runtime.log" || fail "$lane: foreman did not mount the clone"
+  grep -Eq -- "--volume [^ ]*/orders:[^ ]*/orders( |$)" "$w/calls/runtime.log" || fail "$lane: foreman did not mount the orders directory read-write"
+  if grep -Eq -- "--volume [^ ]*/orders:[^ ]*:ro" "$w/calls/runtime.log"; then fail "$lane: the orders directory was mounted read-only"; fi
+  grep -Fq -- '--env GH_TOKEN' "$w/calls/runtime.log" || fail "$lane: foreman under claudecode did not get the bot token by name"
+  if grep -Fq test-gh-token "$w/calls/runtime.log"; then fail "$lane: the token value is on the runtime argv"; fi
+  echo "ok: $lane foreman runs the claudecode adapter as foreman, with no grok on PATH"
+  for p in "" grok; do
+    w=$(GROK_TEST_GH_TOKEN=ghs_test-gh-token GROK_TEST_APP_ID=1 run_kind_case "$lane" "$p" foreman "gforeman-${p:-unset}" yes)
+    [[ -s $w/calls/grok.calls ]] || fail "$lane: foreman with FACTORY_PROVIDER='${p}' did not call grok"
+    [[ ! -e $w/calls/claude.calls ]] || fail "$lane: claude ran for foreman with FACTORY_PROVIDER='${p}'"
+    expect="--prompt-file PROMPT --output-format json --max-turns 25 --always-approve --cwd $w/target --json-schema {\"type\":\"object\",\"required\":[\"verdict\"]}"
+    got=$(sed -E 's#--prompt-file [^ ]+#--prompt-file PROMPT#' "$w/calls/grok.args")
+    [[ $got == "$expect" ]] || fail "$lane: the grok command line for foreman changed: [$got]"
+    grep -Fq -- '--env GH_TOKEN' "$w/calls/runtime.log" || fail "$lane: foreman on grok lost the bot token"
+    echo "ok: $lane foreman still calls grok with the same command line, FACTORY_PROVIDER='${p:-unset}'"
   done
 done
 # The GitHub token (#428). grok's container gets GH_TOKEN only for the kinds
