@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `containers/watcher/`: one Docker Compose project that runs both watcher lanes (`watcher-main`, `watcher-build`) from one image, with a Docker-in-Docker sidecar for station containers, the egress proxy on an internal network, named state volumes, and a bot-only entrypoint that exits non-zero without a `ghs_` installation token or a passing `scripts/watcher-preflight.sh`. `scripts/test-watcher-compose.sh` tests it; `docs/runbooks/compose-watcher.md` is the runbook (#569).
 
+## 2026-12-04 (claude back-end prompt in the container)
+
+### Fixed
+
+- `scripts/run-work-order.sh` with `FACTORY_PROVIDER=claudecode` failed inside the builder container: the prompt file, a sibling of the clone, was not mounted, and the host-resolved `claude` path is not in the station image. The prompt is now mounted read-only at its own path (still outside the clone, so never committed), and the container runs the image's own `claude` by name; the host `command -v` check stays for early failure. New case `claude-container-prompt-mounted` in `scripts/test-run-work-order-llm.sh` uses a fake container runtime. Existing tests: added a case only, no assertion changed (#506).
+
 ## 2026-12-04 (one watcher script)
 
 ### Changed
