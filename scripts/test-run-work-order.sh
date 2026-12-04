@@ -1782,6 +1782,63 @@ assert_eq "$code" 2
 [[ "$out" == *"set git user.name and user.email"* ]] || fail "missing identity message: $out"
 [[ ! -e "$id_dir/builder-ran" ]] || fail "the builder ran without an identity"
 
+# --- appended tests are not protected-path hits (#583) ----------------------
+tname="appended-test-not-a-hit"
+ap=$ROOT/append
+new_repo "$ap"
+(
+  cd "$ap"
+  mkdir src
+  printf 'test("a", () => {\n  expect(1).toBe(1)\n})\n' > src/model.test.ts
+  printf 'test("old", () => {})\n' > src/other.test.ts
+  printf 'x\n' > src/model.ts
+  git add -A && git commit -q -m init
+)
+ap_start=$(git -C "$ap" rev-parse HEAD)
+hits_after() {
+  (
+    cd "$ap" && git add -A && git commit -q -m step
+    git diff --no-renames --name-only --diff-filter=MDR "$ap_start" HEAD \
+      | grep -Ei "$tests_re" | drop_appended_tests "$ap_start" || true
+  )
+}
+printf 'test("b", () => {\n  expect(2).toBe(2)\n})\n' >> "$ap/src/model.test.ts"
+printf 'y\n' >> "$ap/src/model.ts"
+assert_eq "$(hits_after)" ""
+
+tname="changed-line-in-test-is-a-hit"
+sed -i 's/toBe(1)/toBe(3)/' "$ap/src/model.test.ts"
+assert_eq "$(hits_after)" "src/model.test.ts"
+
+tname="deleted-line-in-test-is-a-hit"
+git -C "$ap" reset -q --hard "$ap_start"
+printf 'test("a", () => {\n})\n' > "$ap/src/model.test.ts"
+assert_eq "$(hits_after)" "src/model.test.ts"
+
+for skip_line in 'test.only("b", () => {})' 'it.skip("b", () => {})' 'xit("b", () => {})' \
+  'xdescribe("b", () => {})' 'test.todo("b")' '  skip: true,' '@pytest.mark.skip' \
+  '@unittest.skip("no")' '	t.Skip("no")'; do
+  tname="appended-skip-is-a-hit: $skip_line"
+  git -C "$ap" reset -q --hard "$ap_start"
+  printf '%s\n' "$skip_line" >> "$ap/src/model.test.ts"
+  assert_eq "$(hits_after)" "src/model.test.ts"
+done
+
+tname="deleted-test-file-is-a-hit"
+git -C "$ap" reset -q --hard "$ap_start"
+rm "$ap/src/other.test.ts"
+assert_eq "$(hits_after)" "src/other.test.ts"
+
+tname="renamed-test-file-is-a-hit"
+git -C "$ap" reset -q --hard "$ap_start"
+git -C "$ap" mv src/other.test.ts src/renamed.test.ts
+assert_eq "$(hits_after)" "src/other.test.ts"
+
+tname="main-uses-test-path-hits"
+# shellcheck disable=SC2016 # matching the source text, not expanding
+[[ "$(declare -f main)" == *'drop_appended_tests "$start"'* ]] \
+  || fail "main does not call drop_appended_tests"
+
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
 : "$title" "$issue" "$base" "$tests"

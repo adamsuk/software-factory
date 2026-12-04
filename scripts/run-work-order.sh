@@ -867,6 +867,31 @@ require_commit_identity() {
   git var GIT_COMMITTER_IDENT > /dev/null 2>&1 || die 2 "set git user.name and user.email (the identity agent commits use)"
 }
 
+tests_re='(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[a-z]+$|(^|/)test_[^/]*$'
+
+# AGENTS.md section 5: deleting, renaming or editing an existing test needs a
+# person, but adding tests does not. Filter test paths (one per line, changed
+# between $1 and HEAD) and print those that still need a person: everything
+# except a modified file whose diff only adds lines, none of which skips or
+# focuses tests. A path missing from either side (deleted, or the old side of
+# a rename) always passes through.
+drop_appended_tests() {
+  local start=$1 f del
+  local skip_re='\.(only|skip|todo)\(|\b(xit|xtest|xdescribe|fit|fdescribe)\(|skip:|@pytest\.mark\.skip|pytest\.skip\(|@unittest\.skip|\.Skip(Now|f)?\('
+  while IFS= read -r f; do
+    if git cat-file -e "$start:$f" 2> /dev/null && git cat-file -e "HEAD:$f" 2> /dev/null; then
+      del=$(git diff --no-renames --numstat "$start" HEAD -- "$f" | cut -f2)
+      if [[ "$del" == 0 ]] \
+        && ! git diff --no-renames --no-ext-diff -U0 "$start" HEAD -- "$f" \
+          | sed -n '/^@@/,$ s/^+//p' | grep -Eq "$skip_re"; then
+        continue
+      fi
+    fi
+    printf '%s\n' "$f"
+  done
+}
+
+
 main() {
   local push=false
   if [[ "${1:-}" == "--push" ]]; then push=true; shift; fi
@@ -1047,11 +1072,11 @@ main() {
   setup_tree=$(git rev-parse 'HEAD^{tree}')
 
   # AGENTS.md section 5: CI config, lockfiles, agent instructions, and edits to existing tests.
-  tests_re='(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[a-z]+$|(^|/)test_[^/]*$'
   hits=$({
     git diff --no-renames -z --name-only "$start" HEAD | "$protected_paths_sh"
     git diff --no-renames --name-only --diff-filter=MDR "$start" HEAD \
-      | grep -v '^agents/work-orders/' | grep -Ei "$tests_re"
+      | grep -v '^agents/work-orders/' | grep -Ei "$tests_re" \
+      | drop_appended_tests "$start"
   } || true)
   [[ -z "$hits" ]] || die 4 "needs a person, protected paths changed: $(echo "$hits" | tr '\n' ' ')"
 
