@@ -7,6 +7,8 @@ Bring up the main lane and the build lane on a maintainer's machine.
 
 `scripts/watcher-preflight.sh` checks the settings below. It exits 0 when every one is present. Otherwise it exits non-zero and prints `watcher-preflight: missing <name>` for each missing variable, command or path. Its output is names only.
 
+To run both lanes in Docker with restarts, see `docs/runbooks/compose-watcher.md`.
+
 Part of #386. Lane behaviour is unchanged. See `scripts/watcher/README.md` for what the lanes do once they are running.
 
 ## Variables the preflight checks
