@@ -69,6 +69,40 @@ class QueryTest(unittest.TestCase):
         self.assertIn('<details class="col" data-fold="col-release" tabindex="0" aria-label="release">', html)
         self.assertIn('<details class="col" data-fold="col-done" tabindex="0" aria-label="done">', html)
 
+    def test_body_refs(self):
+        body = "Fixes a bug.\n\nRefs #455 #456\nCloses other/repo#7\nSee #2 for context\nRefs #455"
+        self.assertEqual(model.body_refs("a/b", body), [("a/b", 455), ("a/b", 456), ("other/repo", 7)])
+
+    def test_orphan_factory_prs(self):
+        snap = json.loads(FIXTURE.read_text())
+        base = snap["pullRequests"]["nodes"][0]  # factory/2-x, closes open #2
+
+        def pr(n, branch, body="", closes=()):
+            return dict(base, number=n, url=f"https://github.com/acme/widgets/pull/{n}", headRefName=branch, body=body,
+                        title=f"PR {n}", closingIssuesReferences={"nodes": [
+                            {"number": c, "repository": {"nameWithOwner": "acme/widgets"}} for c in closes]})
+
+        snap["pullRequests"]["nodes"] += [
+            pr(20, "factory/99-x", closes=[99]),                # closes a closed issue
+            pr(21, "factory/98-x", body="Refs #1 #99"),         # one ref still open
+            pr(22, "factory/97-x", body="Refs acme/gadgets#3"),  # repo not read: can't tell
+            pr(23, "factory/96-x", body="See #1 in prose"),     # names no issue
+            pr(24, "feature/x"),                                # not a factory PR
+        ]
+        v = model.build_view({"acme/widgets": snap}, [], approver="owner", now=NOW)
+        self.assertEqual([p.number for p in v.orphans], [20, 23])
+        html = render.render(v)
+        self.assertIn("Factory PRs with no open issue (2)", html)
+        self.assertIn("closes or refers to closed issues only", html)
+        self.assertIn("names no issue", html)
+
+        # When a repo's open issues may be cut off at the page size, its links are
+        # never judged closed; a factory PR naming no issue at all is still flagged.
+        snap["issues"]["nodes"] = [dict(snap["issues"]["nodes"][0], number=1000 + k)
+                                   for k in range(model.ISSUE_PAGE)]
+        v = model.build_view({"acme/widgets": snap}, [], approver="owner", now=NOW)
+        self.assertEqual([p.number for p in v.orphans], [23])
+
     def test_resolve_repos(self):
         env = dict(os.environ)
         try:
@@ -251,7 +285,7 @@ class RenderTest(unittest.TestCase):
 
     def test_folded_sections_start_collapsed_with_count(self):
         v = view()
-        n = len(v.stale) + len(v.multi) + len(v.unlabelled)
+        n = len(v.stale) + len(v.multi) + len(v.unlabelled) + len(v.orphans)
         self.assertGreater(n, 0)
         html = render.render(v)
         self.assertIn('<details class="fold" data-fold="hygiene"><summary><h2>Hygiene '

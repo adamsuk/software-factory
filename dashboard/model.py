@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 # AGENTS.md section 9, in pipeline order.
 STATUSES = ["triage", "ready", "building", "gate", "review", "merge", "release", "done", "blocked"]
 STALE_DAYS = 3
+ISSUE_PAGE = 100  # open issues read per repo (github.QUERY, issues first: 100)
 STALE_STATUSES = {"building", "gate", "review"}
 DEPENDABOT = {"app/dependabot", "dependabot", "dependabot[bot]"}
 BOT_LOGINS = {"software-factory-line", "software-factory-line[bot]", "app/software-factory-line"}
@@ -101,6 +102,12 @@ class PR:
     labels: list[str]
     threads: int
     updated: datetime | None
+    branch: str = ""
+    refs: list[tuple[str, int]] = field(default_factory=list)  # Closes/Refs lines in the body
+
+    @property
+    def factory(self) -> bool:
+        return self.branch.startswith("factory/")
 
     @property
     def protected(self) -> bool:
@@ -168,6 +175,7 @@ class View:
     multi: list[Issue]
     stale: list[Issue]
     local: list[dict] = field(default_factory=list)
+    orphans: list[PR] = field(default_factory=list)
 
 
 def classify_checks(contexts: list[dict], required: list[str] | None) -> tuple[str, list[Check]]:
@@ -230,6 +238,22 @@ def pr_verdict(checks: str, threads: int, reviews: list[dict], head: str) -> str
     return "ready"
 
 
+# "Closes #12", "Refs #455 #456", "Refs owner/repo#7": the lines the factory writes
+# to link a PR to its issues (AGENTS.md section 2). Only numbers are taken from
+# the (untrusted) body.
+LINK_LINE_RE = re.compile(r"^\s*(?:closes|fixes|resolves|refs)\b(.*)$", re.I | re.M)
+LINK_REF_RE = re.compile(r"(?<![\w/#])(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#(\d+)\b")
+
+
+def body_refs(repo: str, body: str) -> list[tuple[str, int]]:
+    out: list[tuple[str, int]] = []
+    for line in LINK_LINE_RE.findall(body or ""):
+        for r, n in LINK_REF_RE.findall(line):
+            if (r or repo, int(n)) not in out:
+                out.append((r or repo, int(n)))
+    return out
+
+
 def build_pr(repo: str, raw: dict, required: list[str] | None, approver: str) -> PR:
     head = raw.get("headRefOid") or ""
     commits = nodes(raw, "commits")
@@ -255,6 +279,8 @@ def build_pr(repo: str, raw: dict, required: list[str] | None, approver: str) ->
         labels=[lb["name"] for lb in nodes(raw, "labels")],
         threads=threads,
         updated=parse_time(raw.get("updatedAt")),
+        branch=raw.get("headRefName") or "",
+        refs=body_refs(repo, raw.get("body") or ""),
     )
 
 
@@ -386,6 +412,20 @@ def build_view(snapshots: dict[str, dict], errors: list[tuple[str, str]], approv
     def order(i: Issue):
         return (not i.flagged, i.priority, i.number)
 
+    # Factory PRs with no open issue behind them: every issue they close or refer
+    # to is closed, or they name none. Such a PR has no card on the board, so it
+    # can sit unnoticed. Only judged when every linked repo's open issues were all
+    # read (fewer than the query's 100), so a missing issue really is closed.
+    open_by_repo = {r: {i["number"] for i in nodes(snap, "issues")} for r, snap in snapshots.items()
+                    if len(nodes(snap, "issues")) < ISSUE_PAGE}
+    orphans = []
+    for pr in prs:
+        links = set(pr.issues) | set(pr.refs)
+        if not pr.factory or any(r not in open_by_repo for r, _ in links):
+            continue
+        if not any(n in open_by_repo[r] for r, n in links):
+            orphans.append(pr)
+
     board = {s: sorted([i for i in issues if i.status == s], key=order) for s in STATUSES}
     stale = [i for i in issues if i.status in STALE_STATUSES and i.since
              and (now - i.since).total_seconds() > STALE_DAYS * 86400]
@@ -403,6 +443,7 @@ def build_view(snapshots: dict[str, dict], errors: list[tuple[str, str]], approv
         multi=[i for i in issues if len(i.statuses) > 1],
         stale=sorted(stale, key=lambda i: i.since),
         local=local or [],
+        orphans=sorted(orphans, key=lambda p: (p.repo, p.number)),
     )
 
 

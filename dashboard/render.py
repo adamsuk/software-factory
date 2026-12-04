@@ -191,10 +191,18 @@ def render(v: View, refresh: int | None = None) -> str:
         hyg.append(f"<h3>Stale over 3 days ({len(v.stale)})</h3><ul>{ilist(v.stale, lambda i: (i.status or '') + ' for ' + age(now, i.since))}</ul>")
     if v.multi:
         hyg.append(f"<h3>More than one factory:* label ({len(v.multi)})</h3><ul>{ilist(v.multi, lambda i: ', '.join(i.statuses))}</ul>")
+    if v.orphans:
+        rows = "".join(
+            f'<li>{link(p.key, p.url, "key")} {esc(p.title)} <span class="age">'
+            f'{esc("closes or refers to closed issues only" if (p.issues or p.refs) else "names no issue")}'
+            f'{esc(", " + age(now, p.updated) + " since last update") if p.updated else ""}</span></li>'
+            for p in v.orphans)
+        hyg.append(f"<h3>Factory PRs with no open issue ({len(v.orphans)})</h3>"
+                   f'<div class="why">Not on the board: merge or close them.</div><ul>{rows}</ul>')
     if v.unlabelled:
         hyg.append(f"<details><summary>No factory:* label ({len(v.unlabelled)})</summary><ul>{ilist(v.unlabelled, '')}</ul></details>")
     hygiene = "".join(hyg) or '<div class="empty">Labels are clean.</div>'
-    n_hyg = len(v.stale) + len(v.multi) + len(v.unlabelled)
+    n_hyg = len(v.stale) + len(v.multi) + len(v.unlabelled) + len(v.orphans)
 
     n = len([a for a in v.actions])
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -33,7 +33,7 @@ query($owner: String!, $name: String!) {
     }
     pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number title url isDraft createdAt updatedAt headRefName headRefOid mergeStateStatus
+        number title url body isDraft createdAt updatedAt headRefName headRefOid mergeStateStatus
         author { login }
         labels(first: 30) { nodes { name } }
         files(first: 100) { nodes { path } }

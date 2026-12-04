@@ -3,7 +3,7 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2026-12-03 (factory dashboard)
+## 2026-12-04 (factory dashboard)
 
 ### Added
 
@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The blocked board column sits beside triage at the front, so both are in view without scrolling (#510).
 - Your actions and Open pull requests start collapsed too, with their counts in the heading (#510).
 - Running now starts collapsed too, with a count of running items in the heading (#510).
+- Hygiene lists factory PRs with no open issue: every issue they close or refer to (`Closes`, `Refs` lines) is closed, or they name none. They have no card on the board, so they could sit unnoticed. Repos whose open issues may be cut off at 100 are not judged (#510).
 
 ## 2026-12-03 (ready gate reads both verdict forms)
 
