@@ -211,9 +211,15 @@ write_report() {
   local open_n=$9
   # Existing callers omit these. Their fixtures have no createdAt, so the
   # opened-in-window cohort is empty: median n/a, sample 0, omitted 0.
+  # p75 defaults to the median. That matches an empty cohort (both n/a) and
+  # a one-pull-request sample (nearest rank is the only value). A sample of
+  # two or more must pass p75: nearest rank is not the median. over-24h
+  # defaults to 0; none of the older fixtures exceed 24 hours.
   local median=${10:-n/a}
   local sample=${11:-0}
   local omitted=${12:-0}
+  local p75=${13:-"$median"}
+  local over24=${14:-0}
   {
     printf '%s\n' "# Factory pull request metrics"
     printf '%s\n' "repo: ${repo_name}"
@@ -228,6 +234,8 @@ write_report() {
     printf '%s\n' "| review rounds | ${rounds} |"
     printf '%s\n' "| open agent prs | ${open_n} |"
     printf '%s\n' "| time to first human review hours | ${median} |"
+    printf '%s\n' "| time to first human review p75 hours | ${p75} |"
+    printf '%s\n' "| time to first human review over 24h | ${over24} |"
     printf '%s\n' "| time to first human review sample | ${sample} |"
     printf '%s\n' "| time to first human review omitted | ${omitted} |"
   } > "$dest"
@@ -1216,7 +1224,9 @@ assert_status 0
 assert_empty "$stderr_file" stderr
 # Review rounds: #10, #12, #15, and #17 (updated in the window, submitted in
 # the window). #16 is updated after --until, so its review is not a round.
-write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 4 0 4.0 4 3
+# Nearest-rank p75 of 1.0, 2.0, 6.0 and 10.0 is 6.0 (rank 3 of 4). None
+# are over 24h, so that count stays 0.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 4 0 4.0 4 3 6.0 0
 assert_same "$stdout_file" "$expected_file" stdout
 write_all_call "$expected_log" "$default_repo" "$default_since"
 append_open_call "$expected_log" "$default_repo"
@@ -1305,8 +1315,10 @@ PY
 run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
 assert_status 0
 assert_empty "$stderr_file" stderr
-# Two in-window human reviews. The bot-only pull request adds none.
-write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 6.0 2 1
+# Two in-window human reviews (4.0h and 8.0h). The median is their mean,
+# 6.0h. Nearest-rank p75 of two values is the slower one, 8.0h. The
+# bot-only pull request adds none. Neither human wait is over 24h.
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 6.0 2 1 8.0 0
 assert_same "$stdout_file" "$expected_file" stdout
 write_all_call "$expected_log" "$default_repo" "$default_since"
 append_open_call "$expected_log" "$default_repo"
@@ -1631,6 +1643,205 @@ append_open_call "$expected_log" "$default_repo"
 assert_same "$log" "$expected_log" "gh log"
 write_actor_call "$expected_log" "$default_repo" "$default_since"
 assert_same "$actor_log" "$expected_log" "gh actor log"
+assert_no_mutations
+
+# One pull request: nearest-rank p75 is that only value, the same as the median.
+# This fails if a small sample prints n/a, or if rank is off by one.
+tname=ttfr-p75-one
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 50,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T05:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 1 0 5.0 1 0 5.0 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Two pull requests, 1.0h and 10.0h. The median is their mean, 5.5h.
+# Nearest-rank p75 is the slower of the two, 10.0h, not the mean and not
+# a point interpolated between them. Neither is over 24h.
+tname=ttfr-p75-two
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 51,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 52,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-22T12:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "pat"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-22T10:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 2 0 5.5 2 0 10.0 0
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# Sample of 1.0h, exactly 24h, 24h+1s, and 48h. Exactly 24h is not over.
+# 24h+1s and 48h are, so the count is 2. The bot-only pull request is
+# omitted and is not in that count. Median of the four is 24.0h (the mean
+# of exactly 24h and 24h+1s, which still prints 24.0). Nearest-rank p75 is
+# rank 3, the 24h+1s value, which also prints 24.0.
+tname=ttfr-over-24h
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 53,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T01:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T01:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 54,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-23T00:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T00:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 55,
+        "body": "",
+        "createdAt": "2026-10-23T00:00:00Z",
+        "updatedAt": "2026-10-24T00:00:01Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-24T00:00:01Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 56,
+        "body": "",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-26T00:00:00Z",
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-26T00:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 57,
+        "body": "",
+        "createdAt": "2026-10-25T00:00:00Z",
+        "updatedAt": "2026-10-25T01:00:00Z",
+        "reviews": [],
+        "comments": [
+            {
+                "author": {"login": "coderabbitai"},
+                "createdAt": "2026-10-25T00:00:01Z",
+            },
+        ],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+write_report "$expected_file" "$default_repo" "$default_since" "$default_until" 0.00 n/a 0 4 0 24.0 4 1 24.0 2
+assert_same "$stdout_file" "$expected_file" stdout
+write_all_call "$expected_log" "$default_repo" "$default_since"
+append_open_call "$expected_log" "$default_repo"
+assert_same "$log" "$expected_log" "gh log"
 assert_no_mutations
 
 # The reporter prints non-empty captured output and does not die on its own

@@ -115,27 +115,67 @@ case "$1 $2" in
     fi
     ;;
   "api graphql")
-    owner="" name="" number="" cursor=""
+    owner="" name="" number="" cursor="" op=gql
     for arg in "$@"; do
       case "$arg" in
         owner=*) owner=${arg#owner=} ;;
         name=*) name=${arg#name=} ;;
         number=*) number=${arg#number=} ;;
         cursor=*) cursor=${arg#cursor=} ;;
+        *reviewWaitReviews*) op=wait-reviews ;;
+        *reviewWaitComments*) op=wait-comments ;;
+        *reviewWait*) op=wait ;;
       esac
     done
     if [[ -n "$cursor" ]]; then
-      file="${GH_DIR:?}/gql-${owner}_${name}-${number}-${cursor}.json"
+      file="${GH_DIR:?}/${op}-${owner}_${name}-${number}-${cursor}.json"
     else
-      file="${GH_DIR:?}/gql-${owner}_${name}-${number}.json"
+      file="${GH_DIR:?}/${op}-${owner}_${name}-${number}.json"
     fi
     if [[ -f "$file" ]]; then
       cat "$file"
-    elif [[ -f "${GH_DIR:?}/gql-default.json" ]]; then
+    elif [[ "$op" == wait && -z "$cursor" && -f "${GH_DIR:?}/gql-${owner}_${name}-${number}.json" ]]; then
+      # Older cases have no review-wait fixture. Serve the verdict payload;
+      # it has no isDraft, so the script prints no waiting field.
+      cat "${GH_DIR:?}/gql-${owner}_${name}-${number}.json"
+    elif [[ "$op" == wait && -z "$cursor" && -f "${GH_DIR:?}/gql-default.json" ]]; then
+      cat "${GH_DIR:?}/gql-default.json"
+    elif [[ "$op" == gql && -z "$cursor" && -f "${GH_DIR:?}/gql-default.json" ]]; then
       cat "${GH_DIR:?}/gql-default.json"
     else
       exit 1
     fi
+    ;;
+  "api repos"*)
+    case "$2" in
+      */compare/*)
+        rest=${2#repos/}
+        repopart=${rest%%/compare/*}
+        file="${GH_DIR:?}/compare-${repopart//\//_}.tsv"
+        fail="${GH_DIR:?}/compare-${repopart//\//_}.fail"
+        if [[ -f "$fail" ]]; then exit 1; fi
+        if [[ -f "$file" ]]; then cat "$file"; fi
+        ;;
+      *)
+        exit 99
+        ;;
+    esac
+    ;;
+  "api --paginate")
+    path=""
+    for arg in "$@"; do
+      case "$arg" in
+        repos/*/pulls/*/files) path=$arg ;;
+      esac
+    done
+    rest=${path#repos/}
+    repopart=${rest%%/pulls/*}
+    num=${rest#*/pulls/}
+    num=${num%%/*}
+    file="${GH_DIR:?}/files-${repopart//\//_}-${num}.tsv"
+    fail="${GH_DIR:?}/files-${repopart//\//_}-${num}.fail"
+    if [[ -z "$path" || -f "$fail" ]]; then exit 1; fi
+    if [[ -f "$file" ]]; then cat "$file"; fi
     ;;
   *)
     exit 99
@@ -149,12 +189,49 @@ for tool in bash mktemp rm cat grep chmod seq base64 wc; do
 done
 # Resolve through shims (asdf, pyenv) so the symlink still runs.
 ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$bin/python3"
+# Absolute jq, captured before PATH is replaced: the compare filter is
+# tested directly, and the fake gh never runs jq itself.
+JQ=$(command -v jq)
+COMPARE_FILTER=$(awk '
+  $0 == "compare_files_filter='"'"'" { grab=1; next }
+  grab && $0 == "'"'"'" { exit }
+  grab { print }
+' "$script")
 PATH=$bin
 export PATH
 hash -r
 export GH_LOG="$log" GH_DIR="$root"
 
+# Existing whole-line assertions were written before the advisory tier
+# field. They stay byte-for-byte. Drop a trailing tier= so those checks
+# still see the pre-tier line. New tests call run_raw and assert tier=.
+strip_tier_line() {
+  local line=$1 tier suffix
+  case "$line" in
+    *' tier=low'|*' tier=medium'|*' tier=high')
+      tier=${line##* tier=}
+      suffix=" tier=${tier}"
+      printf '%s\n' "${line%"$suffix"}"
+      ;;
+    *)
+      printf '%s\n' "$line"
+      ;;
+  esac
+}
+
 run_script() {
+  : > "$log"
+  status=0
+  "$script" "$@" > "$stdout_file.raw" 2> "$stderr_file" || status=$?
+  : > "$stdout_file"
+  if [[ -s "$stdout_file.raw" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      strip_tier_line "$line"
+    done < "$stdout_file.raw" > "$stdout_file"
+  fi
+}
+
+run_raw() {
   : > "$log"
   status=0
   "$script" "$@" > "$stdout_file" 2> "$stderr_file" || status=$?
@@ -172,6 +249,12 @@ factory_yml() { printf '%s' "$1" > "$root/factory-${2//\//_}-${3}.json"; }
 # A failed factory.yml read that is not a confirmed 404: $1 is the stderr
 # text the fake gh emits (anything other than containing "Not Found").
 factory_yml_fail() { printf '%s' "$1" > "$root/factory-${2//\//_}-${3}.fail"; }
+# Changed-file fixtures. compare is used when the pull request has a base
+# ref; the pulls files list is the fallback when it does not. TSV is
+# filename, then the previous filename (empty when the file was not renamed).
+pr_files() { printf '%s\n' "$1" > "$root/files-${2//\//_}-${3}.tsv"; }
+compare_tsv() { printf '%s\n' "$1" > "$root/compare-${2//\//_}.tsv"; }
+compare_fail() { printf 'fail\n' > "$root/compare-${1//\//_}.fail"; }
 
 thread() { printf '{"isResolved":%s}' "$1"; }
 review() { printf '{"state":"%s","submittedAt":"%s","author":{"login":"%s"},"commit":{"oid":"%s"}}' "$2" "$3" "$1" "$4"; }
@@ -203,6 +286,53 @@ threads_page_body() {
   [[ "$2" == 1 ]] && hnj=true
   [[ -n "$3" ]] && cj="\"$3\""
   printf '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]}}}}}' "$hnj" "$cj" "$1"
+}
+
+# Review-wait fixtures. The verdict query and this read are separate files.
+waitq() { printf '%s' "$1" > "$root/wait-${2}_${3}-${4}.json"; }
+wait_reviews_page() { printf '%s' "$1" > "$root/wait-reviews-${2}_${3}-${4}-${5}.json"; }
+wait_comments_page() { printf '%s' "$1" > "$root/wait-comments-${2}_${3}-${4}-${5}.json"; }
+
+author_json() {
+  # $1 login. $2 optional raw extra inside the object, starting with a comma.
+  printf '{"login":"%s"%s}' "$1" "${2:-}"
+}
+review_node() { printf '{"author":%s}' "$(author_json "$@")"; }
+comment_node() { printf '{"author":%s}' "$(author_json "$@")"; }
+
+wait_body() {
+  # wait_body <isDraft true|false> <createdAt> <review-nodes> <comment-nodes> \
+  #   [reviews-hasNext 0/1] [reviews-cursor] [comments-hasNext 0/1] [comments-cursor]
+  local draftj="false" rhnj="false" chnj="false" rcj="null" ccj="null"
+  [[ "$1" == true ]] && draftj=true
+  [[ "${5:-0}" == 1 ]] && rhnj=true
+  [[ "${7:-0}" == 1 ]] && chnj=true
+  [[ -n "${6:-}" ]] && rcj="\"$6\""
+  [[ -n "${8:-}" ]] && ccj="\"$8\""
+  printf '{"data":{"repository":{"pullRequest":{"isDraft":%s,"createdAt":"%s","reviews":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]},"comments":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]}}}}}' \
+    "$draftj" "$2" "$rhnj" "$rcj" "$3" "$chnj" "$ccj" "$4"
+}
+
+wait_conn_page() {
+  # wait_conn_page <reviews|comments> <nodes> <hasNext 0/1> <cursor-or-empty>
+  local hnj="false" cj="null"
+  [[ "$3" == 1 ]] && hnj=true
+  [[ -n "$4" ]] && cj="\"$4\""
+  printf '{"data":{"repository":{"pullRequest":{"%s":{"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[%s]}}}}}' \
+    "$1" "$hnj" "$cj" "$2"
+}
+
+NOW_WAIT=2026-12-02T12:00:00Z
+
+# Green checks, one open non-draft pull request, and a review-wait payload.
+arm_wait() {
+  # arm_wait <repo> <number> <isDraft true|false> <createdAt> <review-nodes> <comment-nodes> [checks-json]
+  local repo=$1 number=$2 draft=$3 created=$4 reviews=$5 comments=$6 checks_json=${7:-'[{"name":"tests","bucket":"pass"}]'}
+  local owner=${repo%%/*} name=${repo##*/}
+  prs "[{\"number\":${number},\"author\":{\"login\":\"acme\"},\"headRefOid\":\"${SHA}\"}]" "$repo"
+  checks "$checks_json" "$repo" "$number"
+  gql "$(gql_body "$reviews" "")" "$owner" "$name" "$number"
+  waitq "$(wait_body "$draft" "$created" "$reviews" "$comments")" "$owner" "$name" "$number"
 }
 
 tname="green checks and zero unresolved threads, with an approval on the head, is ready"
@@ -454,12 +584,448 @@ assert_status 0
 # One of the logged calls carries the GraphQL query body, which can contain
 # a real newline, so a per-newline scan is unsafe here. None of this
 # script's allowed calls (pr list, pr checks, the factory.yml contents
-# read, api graphql reviews/threads reads) ever carries one of these write
+# read, api graphql reviews/threads reads, and the changed-file read) ever carries one of these write
 # verbs as a \x1f-delimited token, so their presence anywhere in the log
 # means an unexpected call was made.
 if grep -Eq $'(^|\x1f)(comment|edit|merge|close|label|delete|push|ready|mutation)($|\x1f)' "$log"; then
   fail "gh log has a write-shaped call: $(cat "$log")"
 fi
+pass
+
+# --- review wait -------------------------------------------------------------
+# waiting=<hours> for a green, non-draft pull request with no human review or
+# issue comment. waiting-human only when the unrounded wait is over the
+# threshold (default 24h). Drafts and non-green checks are not flagged.
+# Bot-only activity is still waiting. The clock is FACTORY_REVIEW_WAIT_NOW.
+
+expect_status_line() {
+  grep -Fqx "$1" "$stdout_file" || fail "expected [$1], got: $(cat "$stdout_file")"
+}
+
+tname="green, non-draft, no human yet, under 24h prints waiting and stays needs-review"
+arm_wait o/waitunder 1 false 2026-12-02T10:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitunder
+assert_status 0
+expect_status_line "o/waitunder#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=2.0 verdict=needs-review"
+pass
+
+tname="a wait of exactly 24h prints waiting and is not waiting-human"
+arm_wait o/waitexact 1 false 2026-12-01T12:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitexact
+assert_status 0
+expect_status_line "o/waitexact#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=24.0 verdict=needs-review"
+pass
+
+tname="one second over 24h is waiting-human even though the hours still print 24.0"
+arm_wait o/waitover 1 false 2026-12-01T11:59:59Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitover
+assert_status 0
+expect_status_line "o/waitover#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=24.0 verdict=waiting-human"
+pass
+
+tname="a draft is not flagged, even after 48h with green checks and no human"
+arm_wait o/waitdraft 1 true 2026-11-30T12:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitdraft
+assert_status 0
+expect_status_line "o/waitdraft#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="pending checks are not flagged"
+arm_wait o/waitpending 1 false 2026-11-30T12:00:00Z "" "" '[{"name":"tests","bucket":"pending"}]'
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitpending
+assert_status 0
+expect_status_line "o/waitpending#1 author=acme head=${SHA:0:7} checks=pending reviews=- threads=0 verdict=pending"
+pass
+
+tname="failing checks are not flagged"
+arm_wait o/waitfail 1 false 2026-11-30T12:00:00Z "" "" '[{"name":"ShellCheck","bucket":"fail"}]'
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitfail
+assert_status 0
+expect_status_line "o/waitfail#1 author=acme head=${SHA:0:7} checks=failing(ShellCheck) reviews=- threads=0 verdict=failing-ci"
+pass
+
+tname="a human issue comment means it is not still waiting"
+arm_wait o/waithuman 1 false 2026-11-30T12:00:00Z "" "$(comment_node ada),$(comment_node coderabbitai)"
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waithuman
+assert_status 0
+expect_status_line "o/waithuman#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="a human review means it is not still waiting"
+arm_wait o/waitapproved 1 false 2026-11-30T12:00:00Z "$(review ada APPROVED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitapproved
+assert_status 0
+expect_status_line "o/waitapproved#1 author=acme head=${SHA:0:7} checks=green reviews=ada:APPROVED threads=0 verdict=ready"
+pass
+
+tname="a human review that the verdict query did not return is still a human look"
+arm_wait o/waithidden 1 false 2026-11-30T12:00:00Z "" ""
+waitq "$(wait_body false 2026-11-30T12:00:00Z "$(review_node ada)" "")" o waithidden 1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waithidden
+assert_status 0
+expect_status_line "o/waithidden#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="a CodeRabbit approval under 24h stays ready and still prints waiting"
+arm_wait o/waitbotunder 1 false 2026-12-02T10:00:00Z "$(review coderabbitai APPROVED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotunder
+assert_status 0
+expect_status_line "o/waitbotunder#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:APPROVED threads=0 waiting=2.0 verdict=ready"
+pass
+
+tname="a CodeRabbit approval over 24h is waiting-human, not ready"
+arm_wait o/waitbotover 1 false 2026-12-01T06:00:00Z "$(review coderabbitai APPROVED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotover
+assert_status 0
+expect_status_line "o/waitbotover#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:APPROVED threads=0 waiting=30.0 verdict=waiting-human"
+pass
+
+tname="a bot change request over 24h is waiting-human"
+arm_wait o/waitbotcr 1 false 2026-12-01T06:00:00Z "$(review coderabbitai CHANGES_REQUESTED 2026-11-01T00:00:00Z "$SHA")" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotcr
+assert_status 0
+expect_status_line "o/waitbotcr#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:CHANGES_REQUESTED threads=0 waiting=30.0 verdict=waiting-human"
+pass
+
+tname="an unresolved bot thread over 24h is waiting-human and still counts the thread"
+arm_wait o/waitbotthread 1 false 2026-12-01T06:00:00Z "$(review coderabbitai COMMENTED 2026-11-01T00:00:00Z "$SHA")" ""
+gql "$(gql_body "$(review coderabbitai COMMENTED 2026-11-01T00:00:00Z "$SHA")" "$(thread false)")" o waitbotthread 1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbotthread
+assert_status 0
+expect_status_line "o/waitbotthread#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:COMMENTED threads=1 waiting=30.0 verdict=waiting-human"
+pass
+
+tname="a human comment keeps a bot change request as changes-requested"
+rev=$(review coderabbitai CHANGES_REQUESTED 2026-11-01T00:00:00Z "$SHA")
+prs '[{"number":1,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/waithumancr
+checks '[{"name":"tests","bucket":"pass"}]' o/waithumancr 1
+gql "$(gql_body "$rev" "")" o waithumancr 1
+waitq "$(wait_body false 2026-11-30T12:00:00Z "$(review_node coderabbitai)" "$(comment_node ada)")" o waithumancr 1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waithumancr
+assert_status 0
+expect_status_line "o/waithumancr#1 author=acme head=${SHA:0:7} checks=green reviews=coderabbitai:CHANGES_REQUESTED threads=0 verdict=changes-requested"
+pass
+
+tname="bare known-bot comments are still waiting"
+prs '[
+  {"number":1,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":2,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":3,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":4,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}
+]' o/waitbots
+n=1
+for login in coderabbitai dependabot github-actions software-factory-line; do
+  checks '[{"name":"tests","bucket":"pass"}]' o/waitbots "$n"
+  gql "$(gql_body "" "")" o waitbots "$n"
+  waitq "$(wait_body false 2026-12-01T06:00:00Z "" "$(comment_node "$login")")" o waitbots "$n"
+  n=$((n + 1))
+done
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitbots
+assert_status 0
+n=1
+for login in coderabbitai dependabot github-actions software-factory-line; do
+  expect_status_line "o/waitbots#${n} author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=30.0 verdict=waiting-human"
+  n=$((n + 1))
+done
+pass
+
+tname="other bot marks from the shared rule are still waiting"
+prs '[
+  {"number":1,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":2,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":3,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":4,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"},
+  {"number":5,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}
+]' o/waitmarks
+n=1
+for node in \
+  "$(comment_node CodeRabbitAI)" \
+  "$(comment_node 'github-actions[bot]')" \
+  "$(comment_node 'some-app[bot]')" \
+  "$(comment_node weekly-digest ',"__typename":"Bot"')" \
+  "$(comment_node pat ',"is_bot":true')"
+do
+  checks '[{"name":"tests","bucket":"pass"}]' o/waitmarks "$n"
+  gql "$(gql_body "" "")" o waitmarks "$n"
+  waitq "$(wait_body false 2026-12-01T06:00:00Z "" "$node")" o waitmarks "$n"
+  n=$((n + 1))
+done
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitmarks
+assert_status 0
+n=1
+while [[ "$n" -le 5 ]]; do
+  expect_status_line "o/waitmarks#${n} author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=30.0 verdict=waiting-human"
+  n=$((n + 1))
+done
+pass
+
+tname="a human comment on the second comments page is not still waiting"
+arm_wait o/waitcpage 1 false 2026-11-30T12:00:00Z "" "$(comment_node coderabbitai)"
+waitq "$(wait_body false 2026-11-30T12:00:00Z "" "$(comment_node coderabbitai)" 0 "" 1 cmt1)" o waitcpage 1
+wait_comments_page "$(wait_conn_page comments "$(comment_node ada)" 0 "")" o waitcpage 1 cmt1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitcpage
+assert_status 0
+expect_status_line "o/waitcpage#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="a human review on the second reviews page is not still waiting"
+arm_wait o/waitrpage 1 false 2026-11-30T12:00:00Z "" ""
+waitq "$(wait_body false 2026-11-30T12:00:00Z "$(review_node coderabbitai)" "" 1 rpage1)" o waitrpage 1
+wait_reviews_page "$(wait_conn_page reviews "$(review_node ada)" 0 "")" o waitrpage 1 rpage1
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/waitrpage
+assert_status 0
+expect_status_line "o/waitrpage#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 verdict=needs-review"
+pass
+
+tname="FACTORY_REVIEW_WAIT_HOURS lowers the threshold"
+arm_wait o/waithours 1 false 2026-12-02T10:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT FACTORY_REVIEW_WAIT_HOURS=1 run_script o/waithours
+assert_status 0
+expect_status_line "o/waithours#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=2.0 verdict=waiting-human"
+pass
+
+tname="FACTORY_REVIEW_WAIT_HOURS raises the threshold"
+arm_wait o/waithours2 1 false 2026-12-01T06:00:00Z "" ""
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT FACTORY_REVIEW_WAIT_HOURS=48 run_script o/waithours2
+assert_status 0
+expect_status_line "o/waithours2#1 author=acme head=${SHA:0:7} checks=green reviews=- threads=0 waiting=30.0 verdict=needs-review"
+pass
+
+tname="a bad FACTORY_REVIEW_WAIT_HOURS is a usage error"
+FACTORY_REVIEW_WAIT_HOURS=nope run_script o/alpha
+assert_status 2
+assert_no_output
+[[ ! -s "$log" ]] || fail "gh was called for a bad review-wait threshold"
+pass
+
+tname="a bad FACTORY_REVIEW_WAIT_NOW is a usage error"
+FACTORY_REVIEW_WAIT_NOW=yesterday run_script o/alpha
+assert_status 2
+assert_no_output
+[[ ! -s "$log" ]] || fail "gh was called for a bad review-wait clock"
+pass
+
+tname="bot rule is the metrics script's author_is_bot module"
+grep -q 'from author_is_bot import' "$script" || fail "pr-status does not import author_is_bot"
+grep -q 'from author_is_bot import' "$here/factory-pr-metrics.sh" || fail "metrics does not import author_is_bot"
+if grep -n 'KNOWN_BOT_LOGINS' "$script" "$here/factory-pr-metrics.sh"; then
+  fail "a script keeps its own known-bot set"
+fi
+python3 - "$here" << 'PY' || fail "author_is_bot disagreed with the shared rule"
+import sys
+sys.path.insert(0, sys.argv[1])
+from author_is_bot import author_is_bot, KNOWN_BOT_LOGINS
+need = {"coderabbitai", "dependabot", "github-actions", "software-factory-line"}
+if set(KNOWN_BOT_LOGINS) != need:
+    raise SystemExit("known-bot set drifted")
+for name in need:
+    if not author_is_bot({"login": name}):
+        raise SystemExit(name)
+    if not author_is_bot({"login": name + "[bot]", "is_bot": False}):
+        raise SystemExit(name + "[bot]")
+    if not author_is_bot({"login": name.upper()}):
+        raise SystemExit(name.upper())
+if not author_is_bot({"login": "weekly-digest", "__typename": "Bot"}):
+    raise SystemExit("typename")
+if not author_is_bot({"login": "weekly-digest", "type": "Bot"}):
+    raise SystemExit("type")
+if not author_is_bot({"login": "some-app[bot]", "is_bot": False}):
+    raise SystemExit("suffix")
+if author_is_bot({"login": "ada", "is_bot": False}):
+    raise SystemExit("ada was a bot")
+if author_is_bot({"login": "ada"}):
+    raise SystemExit("ada was a bot")
+if not author_is_bot(None):
+    raise SystemExit("missing author")
+if not author_is_bot({"login": "weekly-digest"}, {"weekly-digest"}):
+    raise SystemExit("looked up")
+PY
+pass
+
+tname="tier is advisory in the header and comes from this checkout"
+grep -Fq "tier is advisory ordering only. It never merges, never labels" "$script" \
+  || fail "header does not say the tier is advisory and never merges"
+grep -Fq "factory:merge, and never skips review." "$script" \
+  || fail "header does not say the tier never labels factory:merge or skips review"
+grep -Fq "The tier is computed from the factory's own checkout of" "$script" \
+  || fail "header does not name the factory checkout"
+grep -Fq "the default branch, not from files in the pull request" "$script" \
+  || fail "header does not say the tier ignores files in the pull request"
+grep -Fq "so a list of 3000 is high: count file" "$script" \
+  || fail "header does not say a 3000-file pulls list is high"
+grep -Fq "tab, newline, carriage" "$script" \
+  || fail "header does not say @tsv escapes are decoded before classification"
+pass
+
+tname="an empty changed-file list is tier=medium, and the rest of the line is unchanged"
+prs '[{"number":31,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier0
+gql "$(gql_body "" "")" o tier0 31
+run_raw o/tier0
+assert_status 0
+grep -Fqx "o/tier0#31 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=medium" "$stdout_file" \
+  || fail "expected tier=medium on an empty file list, got: $(cat "$stdout_file")"
+pass
+
+tname="only a metrics file is tier=low"
+prs '[{"number":32,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier1
+pr_files $'metrics/2026-11-30.md\t' o/tier1 32
+gql "$(gql_body "" "")" o tier1 32
+run_raw o/tier1
+assert_status 0
+grep -Fqx "o/tier1#32 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=low" "$stdout_file" \
+  || fail "expected tier=low, got: $(cat "$stdout_file")"
+pass
+
+tname="a metrics file plus scripts/watcher/watch.sh is tier=high"
+prs '[{"number":33,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier2
+pr_files $'metrics/2026-11-30.md\t\nscripts/watcher/watch.sh\t' o/tier2 33
+gql "$(gql_body "" "")" o tier2 33
+run_raw o/tier2
+assert_status 0
+grep -Fqx "o/tier2#33 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected tier=high, got: $(cat "$stdout_file")"
+pass
+
+tname="a path with a space stays low, and a non-ASCII protected path is high"
+prs '[{"number":34,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier3
+pr_files $'metrics/week notes.md\t' o/tier3 34
+gql "$(gql_body "" "")" o tier3 34
+run_raw o/tier3
+assert_status 0
+grep -Fqx "o/tier3#34 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=low" "$stdout_file" \
+  || fail "expected a spaced metrics path to stay low, got: $(cat "$stdout_file")"
+prs '[{"number":35,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier4
+pr_files $'agents/roles/révision.md\t' o/tier4 35
+gql "$(gql_body "" "")" o tier4 35
+run_raw o/tier4
+assert_status 0
+grep -Fqx "o/tier4#35 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a non-ASCII agents/roles path to be high, got: $(cat "$stdout_file")"
+pass
+
+# A rename is two names. pr-status passes both the new filename and
+# previous_filename. docs/renamed.md alone is low; the old watcher path
+# makes the tier high, which is how this proves both names were passed in.
+tname="a rename passes both names, so an old high path stays high"
+alone=$(printf '%s\0' "docs/renamed.md" | "$here/risk-tier.sh")
+[[ "$alone" == "low" ]] || fail "control: the new name alone should be low, got: $alone"
+prs '[{"number":36,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier5
+compare_tsv $'docs/renamed.md\tscripts/watcher/watch.sh' o/tier5
+gql "$(gql_body "" "")" o tier5 36
+run_raw o/tier5
+assert_status 0
+grep -Fqx "o/tier5#36 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected the rename's old path to make the tier high, got: $(cat "$stdout_file")"
+grep -Fq "repos/o/tier5/compare/main...${SHA}" "$log" \
+  || fail "did not read the compare file list"
+pass
+
+tname="the compare filter keeps a rename's old name and treats 300 files as truncated"
+[[ -n "${JQ:-}" && -x "$JQ" ]] || fail "jq is required"
+[[ -n "${COMPARE_FILTER:-}" ]] || fail "could not read compare_files_filter from pr-status.sh"
+one=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{"files":[{"filename":"docs/renamed.md","previous_filename":"scripts/watcher/watch.sh"}]}
+JSON
+)
+[[ "$one" == $'docs/renamed.md\tscripts/watcher/watch.sh' ]] \
+  || fail "rename columns: [$one]"
+empty=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{"files":[]}
+JSON
+)
+[[ -z "$empty" ]] || fail "empty files should print nothing, got: [$empty]"
+missing=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{}
+JSON
+)
+[[ "$missing" == "#TIER truncated" ]] || fail "missing files should truncate, got: [$missing]"
+big=$(python3 -c 'import json; print(json.dumps({"files":[{"filename":"docs/a.md","previous_filename":None} for _ in range(300)]}))')
+cap=$("$JQ" -r "$COMPARE_FILTER" <<< "$big")
+[[ "$cap" == "#TIER truncated" ]] || fail "300 files should truncate, got: [$cap]"
+small=$(python3 -c 'import json; print(json.dumps({"files":[{"filename":"docs/a.md","previous_filename":None} for _ in range(299)]}))')
+under=$("$JQ" -r "$COMPARE_FILTER" <<< "$small")
+[[ "$under" != "#TIER truncated" ]] || fail "299 files should not truncate"
+count=$(printf '%s\n' "$under" | wc -l)
+count=${count//[[:space:]]/}
+[[ "$count" == "299" ]] || fail "expected 299 lines, got $count"
+pass
+
+tname="a compare list at the 300-file cap is tier=high"
+prs '[{"number":37,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier6
+compare_tsv '#TIER truncated' o/tier6
+gql "$(gql_body "" "")" o tier6 37
+run_raw o/tier6
+assert_status 0
+grep -Fqx "o/tier6#37 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a truncated file list to be high, got: $(cat "$stdout_file")"
+pass
+
+tname="a pulls-files list at the 3000-file cap is tier=high, 2999 low files stay low"
+prs '[{"number":39,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier8
+python3 -c 'import sys; sys.stdout.write("metrics/a.md\t\n" * 3000)' > "$root/files-o_tier8-39.tsv"
+gql "$(gql_body "" "")" o tier8 39
+run_raw o/tier8
+assert_status 0
+grep -Fqx "o/tier8#39 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected 3000 pull-file records to be high, got: $(cat "$stdout_file")"
+prs '[{"number":40,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier9
+python3 -c 'import sys; sys.stdout.write("metrics/a.md\t\n" * 2999)' > "$root/files-o_tier9-40.tsv"
+gql "$(gql_body "" "")" o tier9 40
+run_raw o/tier9
+assert_status 0
+grep -Fqx "o/tier9#40 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=low" "$stdout_file" \
+  || fail "expected 2999 low pull-file records to stay low, got: $(cat "$stdout_file")"
+pass
+
+# jq @tsv escapes a tab in a filename as the two characters \t. The
+# classifier must see the real tab so docs/<tab>auth.md is high, not low.
+tname="a TSV-escaped tab in a path is decoded before classification"
+prs '[{"number":41,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier10
+pr_files $'docs/\\tauth.md\t' o/tier10 41
+gql "$(gql_body "" "")" o tier10 41
+run_raw o/tier10
+assert_status 0
+grep -Fqx "o/tier10#41 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a TSV-escaped tab before auth to be high, got: $(cat "$stdout_file")"
+# A rename still passes both names after decode. The new name is low;
+# the old watcher path, with a space, keeps the tier high.
+prs '[{"number":42,"author":{"login":"acme"},"headRefOid":"'"$SHA"'"}]' o/tier11
+pr_files $'docs/new name.md\tscripts/watcher/old name.sh' o/tier11 42
+gql "$(gql_body "" "")" o tier11 42
+run_raw o/tier11
+assert_status 0
+grep -Fqx "o/tier11#42 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected a spaced rename old path to stay high after decode, got: $(cat "$stdout_file")"
+pass
+
+# The compare filter also uses @tsv. Run that filter on a filename that
+# contains a real tab, then classify the filter's own output, so both API
+# filters are covered rather than only a hand-written pulls-files fixture.
+tname="the compare filter's @tsv output is decoded before classification"
+[[ -n "${JQ:-}" && -x "$JQ" ]] || fail "jq is required"
+[[ -n "${COMPARE_FILTER:-}" ]] || fail "could not read compare_files_filter from pr-status.sh"
+cmp_tsv=$("$JQ" -r "$COMPARE_FILTER" << 'JSON'
+{"files":[{"filename":"docs/\tauth.md","previous_filename":""}]}
+JSON
+)
+prs '[{"number":43,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier12
+compare_tsv "$cmp_tsv" o/tier12
+gql "$(gql_body "" "")" o tier12 43
+run_raw o/tier12
+assert_status 0
+grep -Fqx "o/tier12#43 author=acme head=${SHA:0:7} checks=none reviews=- threads=0 verdict=pending tier=high" "$stdout_file" \
+  || fail "expected the compare filter's escaped tab before auth to be high, got: $(cat "$stdout_file")"
+grep -Fq "repos/o/tier12/compare/main...${SHA}" "$log" \
+  || fail "did not read the compare file list"
+pass
+
+tname="a failed changed-file read exits 7 and prints no status line"
+prs '[{"number":38,"author":{"login":"acme"},"headRefOid":"'"$SHA"'","baseRefName":"main"}]' o/tier7
+compare_fail o/tier7
+gql "$(gql_body "" "")" o tier7 38
+run_raw o/tier7
+assert_status 7
+assert_no_output
 pass
 
 tname="a gh pr list failure is reported"
