@@ -238,9 +238,11 @@ EOF
 }
 
 for lane in watch watch.new; do
+  # One script, two lanes (#520): watch.new is watch.sh run with LANE=build.
+  if [[ $lane == watch.new ]]; then export LANE=build; else export LANE=main; fi
   [[ -f "$root/scripts/watcher/${lane}.sh" ]] || fail "missing scripts/watcher/${lane}.sh"
-  run_lane "$root/scripts/watcher/${lane}.sh" "$lane" tree
-  run_lane "$root/scripts/watcher/${lane}.sh" "$lane" flat
+  run_lane "$root/scripts/watcher/${lane%.new}.sh" "$lane" tree
+  run_lane "$root/scripts/watcher/${lane%.new}.sh" "$lane" flat
 done
 
 # Hostile fence-closer case (#380) and the other recorded fixtures, replayed
@@ -248,8 +250,11 @@ done
 for fx in "$root"/scripts/fixtures/untrusted-issue/*.md; do
   [[ "$(basename "$fx")" == README.md ]] && continue
   for lane in watch watch.new; do
-    HOSTILE_FIXTURE=$fx run_lane "$root/scripts/watcher/${lane}.sh" "$lane" tree
-    HOSTILE_FIXTURE=$fx run_lane "$root/scripts/watcher/${lane}.sh" "$lane" flat
+    if [[ $lane == watch.new ]]; then export LANE=build; else export LANE=main; fi
+  # One script, two lanes (#520): watch.new is watch.sh run with LANE=build.
+  if [[ $lane == watch.new ]]; then export LANE=build; else export LANE=main; fi
+    HOSTILE_FIXTURE=$fx run_lane "$root/scripts/watcher/${lane%.new}.sh" "$lane" tree
+    HOSTILE_FIXTURE=$fx run_lane "$root/scripts/watcher/${lane%.new}.sh" "$lane" flat
   done
 done
 

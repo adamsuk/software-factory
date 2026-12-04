@@ -81,7 +81,7 @@ block_of() {
   sed -n '/^# >>> factory env/,/^# <<< factory env/p' "$1"
 }
 
-watcher_scripts=(autopush.sh board-sync.sh push-protected.sh swap-early.sh watch.new.sh watch.sh)
+watcher_scripts=(autopush.sh board-sync.sh push-protected.sh swap-early.sh watch.sh)
 
 # --- one shared file, loaded the same way everywhere --------------------------
 tname="every watcher script loads the one shared factory-env.sh"
@@ -346,7 +346,7 @@ for lane in watch.sh watch.new.sh; do
   )
   assert_eq "$got" "none configured"
   # shellcheck disable=SC2016  # literal source text, not expansion
-  [[ $(grep -c 'blocked owner (${BLOCKED_HUMAN})' "$watch/$lane") -ge 3 ]] \
+  [[ $(grep -c 'blocked owner (${BLOCKED_HUMAN})' "$watch/watch.sh") -ge 3 ]] \
     || fail "prompts do not name the blocked owners"
   pass
 done
@@ -562,6 +562,55 @@ assert_eq "$(run_swap "$sr")" "0"
 for lane in watch.sh watch.new.sh; do
   wait_for "$sr/started-$lane" || fail "$lane did not start: $(cat "$sr/nohup.out" 2> /dev/null)"
 done
+pass
+
+# One script, two lanes (#520): the cycle branches on LANE, and the main lane
+# skips step_build while the build lane holds watch-build.lock.
+# shellcheck disable=SC2317  # the stubs are called by the sourced cycle
+lane_steps() { # lane, hold-lock (0|1) -> the steps one cycle ran, one per line
+  local lane=$1 hold=$2 home=$work/lane-$1-$2 holder=""
+  mkdir -p "$home/factory-watch/state"
+  if (( hold )); then
+    bash -c 'exec 9> "$1"; flock 9; sleep 30' hold "$home/factory-watch/watch-build.lock" &
+    holder=$!
+    sleep 1
+  fi
+  (
+    cd "$work"
+    export LANE=$lane FACTORY_HOME=$home FACTORY_HOME_REPO=acme/home
+    # shellcheck disable=SC1090,SC1091
+    source "$watch/watch.sh"
+    resolve_factory_login() { :; }
+    apply_factory_gh_app_token() { :; }
+    write_heartbeat() { :; }
+    refresh_counts() { :; }
+    in_hours() { return 0; }
+    write_status() { :; }
+    flush_events() { :; }
+    log() { :; }
+    local_steps="collect_issues collect_pr_ids step_merge step_cr_autopilot step_cr_review_resume \
+      step_cr_conflict_comment step_cr_fix_comment step_conflict_fallback step_independent_review \
+      step_fix_fallback step_build step_dependabot_triage step_triage step_plan step_status_only"
+    for fn in $local_steps; do eval "$fn() { echo $fn >> \"$home/steps\"; }"; done
+    cycle
+  )
+  [[ -z $holder ]] || { kill "$holder" 2> /dev/null || true; wait "$holder" 2> /dev/null || true; }
+  cat "$home/steps" 2> /dev/null || true
+}
+
+tname="LANE=build runs only collect_issues and step_build"
+assert_eq "$(lane_steps build 0 | tr '\n' ' ')" "collect_issues step_build "
+pass
+
+tname="LANE=main runs the main-lane steps and step_build when no build lane holds the lock"
+got=$(lane_steps main 0 | tr '\n' ' ')
+[[ $got == *"step_merge "* && $got == *"step_build "* && $got == *"step_plan "* ]] || fail "main lane steps: [$got]"
+pass
+
+tname="LANE=main skips step_build while watch-build.lock is held"
+got=$(lane_steps main 1 | tr '\n' ' ')
+[[ $got == *"step_merge "* && $got == *"step_plan "* ]] || fail "main lane steps: [$got]"
+[[ $got != *"step_build"* ]] || fail "main lane ran step_build with the build lock held: [$got]"
 pass
 
 echo "ok  watcher env tests"

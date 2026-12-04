@@ -53,7 +53,9 @@ needs() { # labels, stats, fail -> prints yes or no
 }
 
 for lane in watch watch.new; do
-  script="$root/scripts/watcher/${lane}.sh"
+  # One script, two lanes (#520): watch.new is watch.sh run with LANE=build.
+  script="$root/scripts/watcher/${lane%.new}.sh"
+  if [[ $lane == watch.new ]]; then export LANE=build; else export LANE=main; fi
 
   tname="$lane: which pull requests get CodeRabbit"
   [[ $(needs 'size/L' '0	0') == yes ]] || fail "size/L does not get CodeRabbit"

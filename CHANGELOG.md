@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-04 (one watcher script)
+
+### Changed
+
+- `scripts/watcher/watch.new.sh` is now a 6-line wrapper that runs `scripts/watcher/watch.sh` with `LANE=build`, replacing a 6,000-line copy that differed in two places. The main lane in `watch.sh` now skips `step_build` while `watch-build.lock` is held (the one behaviour the copy had); the CodeRabbit resume path keeps the `watch.sh` order (skip a head CodeRabbit already reviewed before the pause check). The runbook, watcher README and `swap-early.sh` say so (#520).
+
 ## 2026-12-04 (risk-tier review fixes)
 
 ### Fixed

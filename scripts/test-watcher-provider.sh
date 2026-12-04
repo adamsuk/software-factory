@@ -19,7 +19,9 @@ run_case() {
   local name=$1 provider=$2 tag=$3 with_grok=$4
   local w=$scratch/$tag-$name
   mkdir -p "$w/bin" "$w/home" "$w/tmp" "$w/cache" "$w/watch/state" "$w/watch/work" "$w/repo/scripts/watcher"
-  cp "$root/scripts/watcher/${name}.sh" "$w/repo/scripts/watcher/${name}.sh"
+  # One script, two lanes (#520): watch.new is watch.sh run with LANE=build.
+  cp "$root/scripts/watcher/${name%.new}.sh" "$w/repo/scripts/watcher/${name}.sh"
+  if [[ $name == watch.new ]]; then export LANE=build; else export LANE=main; fi
   cp "$root/scripts/watcher/factory-env.sh" "$w/repo/scripts/watcher/factory-env.sh"
   cp "$root/scripts/fence-untrusted.sh" "$w/repo/scripts/fence-untrusted.sh"
 
@@ -129,7 +131,8 @@ run_kind_case() {
   local name=$1 provider=$2 kind=$3 tag=$4 with_grok=$5
   local w=$scratch/$tag-$name
   mkdir -p "$w/bin" "$w/home" "$w/tmp" "$w/cache" "$w/watch/state" "$w/watch/work" "$w/repo/scripts/watcher" "$w/target" "$w/calls"
-  cp "$root/scripts/watcher/${name}.sh" "$w/repo/scripts/watcher/${name}.sh"
+  cp "$root/scripts/watcher/${name%.new}.sh" "$w/repo/scripts/watcher/${name}.sh"
+  if [[ $name == watch.new ]]; then export LANE=build; else export LANE=main; fi
   cp "$root/scripts/watcher/factory-env.sh" "$w/repo/scripts/watcher/factory-env.sh"
   cp "$root/scripts/fence-untrusted.sh" "$w/repo/scripts/fence-untrusted.sh"
   cat > "$w/bin/gh" << 'ENDGH'

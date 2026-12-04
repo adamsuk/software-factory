@@ -3,7 +3,7 @@
 Bring up the main lane and the build lane on a maintainer's machine.
 
 - Main lane: `scripts/watcher/watch.sh`
-- Build lane: `scripts/watcher/watch.new.sh` with `LANE=build`
+- Build lane: `scripts/watcher/watch.sh` with `LANE=build` (`watch.new.sh` is a short wrapper that sets it)
 
 `scripts/watcher-preflight.sh` checks the settings below. It exits 0 when every one is present. Otherwise it exits non-zero and prints `watcher-preflight: missing <name>` for each missing variable, command or path. Its output is names only.
 
@@ -64,7 +64,7 @@ From the checkout:
 
 ```bash
 setsid nohup bash scripts/watcher/watch.sh >> nohup.out 2>&1 < /dev/null &
-setsid nohup env LANE=build bash scripts/watcher/watch.new.sh >> nohup.out 2>&1 < /dev/null &
+setsid nohup env LANE=build bash scripts/watcher/watch.sh >> nohup.out 2>&1 < /dev/null &
 ```
 
 When the lane scripts have been copied to `$FACTORY_WATCH_ROOT` (see `scripts/watcher/README.md`), the same two processes from that directory:
@@ -72,10 +72,10 @@ When the lane scripts have been copied to `$FACTORY_WATCH_ROOT` (see `scripts/wa
 ```bash
 cd "$FACTORY_WATCH_ROOT"
 setsid nohup bash ./watch.sh >> nohup.out 2>&1 < /dev/null &
-setsid nohup env LANE=build bash ./watch.new.sh >> nohup.out 2>&1 < /dev/null &
+setsid nohup env LANE=build bash ./watch.sh >> nohup.out 2>&1 < /dev/null &
 ```
 
-The main lane is `watch.sh` with no `LANE` override. The build lane is `watch.new.sh` with `LANE=build`.
+The main lane is `watch.sh` with no `LANE` override. The build lane is the same `watch.sh` with `LANE=build`. `watch.new.sh` only runs `LANE=build exec watch.sh`, for units that still name it.
 
 ### systemd --user
 

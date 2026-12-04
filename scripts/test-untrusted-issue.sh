@@ -5,19 +5,16 @@
 # that contains the fence markers must not be able to close the block early.
 # The command named in the body is text only: this suite does not start the
 # watcher, call gh, or use the network, and it never executes that command.
-# The same two functions are copied in watch.new.sh; the lanes do not source
-# each other, so the copies must agree.
+# watch.new.sh is a wrapper around watch.sh (#520), so there is one copy.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
 watch="$root/scripts/watcher/watch.sh"
-watch_new="$root/scripts/watcher/watch.new.sh"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 [[ -f "$watch" ]] || fail "missing $watch"
-[[ -f "$watch_new" ]] || fail "missing $watch_new"
 
 scratch=$(mktemp -d)
 sentinel="$scratch/untrusted-issue-sentinel"
@@ -78,13 +75,7 @@ extract_fns() {
 }
 
 fn_watch="$scratch/from-watch.sh"
-fn_new="$scratch/from-watch-new.sh"
 extract_fns "$watch" "$fn_watch"
-extract_fns "$watch_new" "$fn_new"
-if ! cmp -s "$fn_watch" "$fn_new"; then
-  diff -u "$fn_watch" "$fn_new" >&2 || true
-  fail "watch.sh and watch.new.sh disagree on escape_untrusted and write_untrusted_block"
-fi
 grep -q '^escape_untrusted() {$' "$fn_watch" || fail "did not extract escape_untrusted"
 grep -q '^write_untrusted_block() {$' "$fn_watch" || fail "did not extract write_untrusted_block"
 count=$(awk '/^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ { c++ } END { print c+0 }' "$fn_watch")
@@ -92,7 +83,7 @@ count=$(awk '/^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ { c++ } END { print c+0 }' "$fn_wa
 if grep -E -q 'run_grok|[^A-Za-z0-9_]gh[^A-Za-z0-9_]|curl|wget' "$fn_watch"; then
   fail "extracted more than the two untrusted functions"
 fi
-echo "ok: watch.sh and watch.new.sh agree on the two functions"
+echo "ok: watch.sh has the two functions"
 
 apply_block() {
   local fnfile=$1

@@ -37,7 +37,7 @@ cache="$work/issues.jsonl"
 printf '%s\n' '{"repo":"acme/software-factory","number":12,"title":"t","body":"Target repo: acme/software-factory","createdAt":"2026-11-17T00:00:00Z","labels":[{"name":"factory:ready"}]}' > "$cache"
 
 run_step_build() { # lane script, builds setting -> the watcher log
-  rm -f "$FACTORY_WATCH_ROOT/watch.log"
+  rm -f "$FACTORY_WATCH_ROOT/watch.log" "$FACTORY_WATCH_ROOT/watch-build.log"
   : > "$GH_LOG"
   # $0 must not be the watcher's path, or sourcing it runs its main loop.
   FACTORY_WATCHER_BUILDS=$2 bash -c '
@@ -48,11 +48,13 @@ run_step_build() { # lane script, builds setting -> the watcher log
     # shellcheck disable=SC2034
     DRY=1
     step_build' step-build "$1" "$cache" > /dev/null 2>&1 || true
-  cat "$FACTORY_WATCH_ROOT/watch.log" 2> /dev/null
+  cat "$FACTORY_WATCH_ROOT/watch.log" "$FACTORY_WATCH_ROOT/watch-build.log" 2> /dev/null || true
 }
 
 for lane in watch watch.new; do
-  script="$root/scripts/watcher/${lane}.sh"
+  # One script, two lanes (#520): watch.new is watch.sh run with LANE=build.
+  script="$root/scripts/watcher/${lane%.new}.sh"
+  if [[ $lane == watch.new ]]; then export LANE=build; else export LANE=main; fi
 
   tname="$lane: off skips the build step and reads nothing"
   out=$(run_step_build "$script" off)

@@ -24,5 +24,6 @@ sw(){ local log=$1 file=$3 lock=$4 envs=$5
   cp "$file" "$file.pre-early"; mv "$file.early" "$file"
   env ${envs:+"$envs"} setsid nohup bash ./"$file" >> nohup.out 2>&1 < /dev/null &
   echo "$(date -u +%FT%TZ) swapped $file: dismiss coderabbitai CHANGES_REQUESTED on PASS merges" >> swap.log; }
+# watch.new.sh is a wrapper that runs watch.sh with LANE=build (#520); both swap.
 sw watch-build.log x watch.new.sh watch-build.lock LANE=build
 sw watch.log x watch.sh watch.lock ""
