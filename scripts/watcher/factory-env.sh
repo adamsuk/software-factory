@@ -56,3 +56,34 @@ factory_owner_blocked() {
   done
   return 1
 }
+# Working-hours window (Europe/London), from FACTORY_WATCH_HOURS as HH-HH:
+# start hour inclusive, end hour exclusive, 24 allowed as the end. Unset or
+# empty is 07-24. Sets FACTORY_WATCH_START and FACTORY_WATCH_END (numbers) and
+# returns 0, or returns 1 and leaves them empty when the value is invalid. An
+# invalid value never falls back to a wider window.
+factory_watch_hours() {
+  local v=${FACTORY_WATCH_HOURS:-07-24} s e
+  FACTORY_WATCH_START="" FACTORY_WATCH_END=""
+  [[ $v =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]] || return 1
+  s=$((10#${BASH_REMATCH[1]})) e=$((10#${BASH_REMATCH[2]}))
+  (( s < e && e <= 24 )) || return 1
+  FACTORY_WATCH_START=$s FACTORY_WATCH_END=$e
+}
+# The window as HH:00-HH:00, for log and status lines ("invalid" when it is).
+factory_watch_label() {
+  factory_watch_hours || { printf 'invalid FACTORY_WATCH_HOURS'; return 0; }
+  printf '%02d:00-%02d:00' "$FACTORY_WATCH_START" "$FACTORY_WATCH_END"
+}
+# Current hour in Europe/London, 0-23. Tests override this.
+factory_london_hour() {
+  local h
+  h=$(TZ=Europe/London date +%H)
+  printf '%d' "$((10#$h))"
+}
+# 0 inside the window. An invalid FACTORY_WATCH_HOURS is outside (fail closed).
+factory_in_hours() {
+  local h
+  factory_watch_hours || return 1
+  h=$(factory_london_hour)
+  (( h >= FACTORY_WATCH_START && h < FACTORY_WATCH_END ))
+}

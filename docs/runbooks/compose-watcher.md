@@ -46,6 +46,16 @@ The images are linux/amd64: the station and watcher images download the amd64
 | `XAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the other provider credentials | `containers/watcher/.env`, only the ones your provider needs (`docs/runbooks/local-watcher.md`). Builds follow `FACTORY_PROVIDER` too, so with `claudecode` or `opencode` no Grok credential is needed |
 | Repos and approver | `FACTORY_HOME_REPO`, `FACTORY_REPOS`, `FACTORY_APPROVER_LOGIN`, `FACTORY_BLOCKED_OWNERS` in `.env` |
 
+**Working hours.** `FACTORY_WATCH_HOURS` in `.env` sets the Europe/London
+window both lanes (and the board-sync and autopush loops) work in, as `HH-HH`:
+start hour inclusive, end hour exclusive, `24` allowed as the end, for example
+`08-22`. Unset or empty is `07-24`. A window that wraps past midnight is not
+supported. An invalid value (bad format, an hour above 24, a start not before
+the end) fails the preflight, which names the variable, so the entrypoint
+exits 66; it never falls back to a wider window. Changing the value needs
+`docker compose up -d` (it is read from the environment); the first release
+that reads it also needs a rebuild (`docker compose build`, then `up -d`).
+
 `.env` and `*.pem` are git-ignored. `.env.example` lists every name with no
 value. The image holds no credential, and no `~/.config/gh` or personal token
 is mounted or read.
