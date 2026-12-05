@@ -74,6 +74,20 @@ case $provider in
     ;;
 esac
 
+# FACTORY_WATCH_HOURS: HH-HH, start hour inclusive, end hour exclusive (0-24),
+# start before end; unset or empty is the default 07-24. Same rule as
+# factory_watch_hours in scripts/watcher/factory-env.sh, duplicated because this
+# script does not source it. An invalid value is never replaced by a wider
+# window, and the value is not printed.
+if [[ -n ${FACTORY_WATCH_HOURS:-} ]]; then
+  if [[ $FACTORY_WATCH_HOURS =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]] \
+    && (( 10#${BASH_REMATCH[1]} < 10#${BASH_REMATCH[2]} && 10#${BASH_REMATCH[2]} <= 24 )); then
+    :
+  else
+    note_missing "FACTORY_WATCH_HOURS (valid HH-HH, start before end, hours 0-24)"
+  fi
+fi
+
 # Runtime: FACTORY_CONTAINER_RUNTIME if set (it must exist), else the first of
 # podman, docker, nerdctl on PATH. Same order as scripts/container-env.sh.
 # command -v output is discarded so a path is never printed.

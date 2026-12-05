@@ -43,6 +43,7 @@ wrap_plain_reply "$work/d.out"
 [[ $(cat "$work/d.out") == "$env" ]] || fail "grok envelope changed"
 pass "JSON envelope is left unchanged"
 
+# shellcheck disable=SC2016 # literal source text, not an expansion
 grep -F -q '[[ $provider == grok ]] || wrap_plain_reply "$out"' "$src" || fail "run_grok does not call wrap_plain_reply"
 pass "run_grok wraps adapter output only"
 pass "all plain reply tests passed"

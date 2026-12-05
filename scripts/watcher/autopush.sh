@@ -11,7 +11,7 @@ source "$factory_env_file"
 # <<< factory env
 # shellcheck disable=SC2164 # || exit would add a failure branch
 cd "$FACTORY_WATCH_ROOT"; touch state/autopush-done.txt
-while true; do [[ $((10#$(TZ=Europe/London date +%H))) -ge 7 ]] || { sleep 300; continue; };
+while true; do factory_in_hours || { sleep 300; continue; };
   grep -ho 'run-work-order failed rc=4 for [^;]*' watch.log watch-build.log 2>/dev/null | awk '{print $NF}' | sort -u | while read -r ref; do
     grep -qxF "$ref" state/autopush-done.txt && continue
     url=$(./push-protected.sh "${ref%#*}" "${ref#*#}" 2>&1 | tail -1)

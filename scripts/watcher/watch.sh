@@ -29,7 +29,7 @@
 # LANE (default main) chooses the process. LANE=build is a second watcher:
 # lock file watch-build.lock, log file watch-build.log, and a [build] prefix
 # on each log line. It does not write status.md. Each cycle keeps the 180s
-# sleep and the 08:00-22:00 Europe/London window, and runs only collect_issues
+# sleep and the Europe/London working-hours window (FACTORY_WATCH_HOURS, default 07-24), and runs only collect_issues
 # and step_build. It still honours PAUSE and re-reads DAY_CAP and WEEK_CAP
 # from the budget file and the ledger. Its LOOP_CAP is 1 build per cycle.
 # LANE=main skips step_build while watch-build.lock is held (flock -n) and
@@ -369,10 +369,7 @@ repo_name() {
 }
 
 in_hours() {
-  local hour
-  hour=$(TZ=Europe/London date +%H)
-  hour=$((10#$hour))
-  (( hour >= 7 && hour < 24 ))
+  factory_in_hours
 }
 
 refresh_clock() {
@@ -5669,10 +5666,12 @@ step_plan() {
 
 write_status() {
   refresh_counts
-  local tmp pause="no" mode="live" window="inside 08:00-22:00 Europe/London"
+  local tmp pause="no" mode="live" window label
+  label=$(factory_watch_label)
+  window="inside ${label} Europe/London"
   [[ -e $PAUSE ]] && pause="yes"
   (( DRY )) && mode="dry-run"
-  (( WINDOW_OPEN )) || window="outside 07:00-24:00 Europe/London (no merges, comments, or grok)"
+  (( WINDOW_OPEN )) || window="outside ${label} Europe/London (no merges, comments, or grok)"
   tmp=$(mktemp "${ROOT}/status.md.XXXXXX")
   {
     printf '%s\n\n' '# Factory watch'
@@ -5731,7 +5730,7 @@ step_status_only() {
 }
 
 write_heartbeat() {
-  # Every cycle, including dry-run and outside 07:00-24:00 Europe/London.
+  # Every cycle, including dry-run and outside the working-hours window.
   local ts
   ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if printf '%s\n' "$ts" > "$HEARTBEAT"; then
@@ -5917,9 +5916,9 @@ cycle() {
   else
     WINDOW_OPEN=0
     if [[ $LANE == build ]]; then
-      log "outside 07:00-24:00 Europe/London; build lane idle"
+      log "outside $(factory_watch_label) Europe/London; build lane idle"
     else
-      note "outside 07:00-24:00 Europe/London; status only"
+      note "outside $(factory_watch_label) Europe/London; status only"
     fi
   fi
   if [[ $LANE == build ]]; then

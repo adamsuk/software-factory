@@ -429,5 +429,19 @@ expect_ok "$tname" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/mode-0700"
 
+# FACTORY_WATCH_HOURS (#587): valid values pass, invalid ones name the variable.
+for v in 08-22 7-24 00-24; do
+  expect_ok "watch-hours-ok-$v" \
+    GH_AUTH_RC=0 FACTORY_PROVIDER=grok XAI_API_KEY="$secret" \
+    FACTORY_CONTAINER_IMAGE="$image" FACTORY_WATCH_ROOT="$work/mode-0700" \
+    FACTORY_WATCH_HOURS="$v"
+done
+for v in 22-08 8-22x 00-25 08-08 abc 8; do
+  expect_missing "watch-hours-bad-$v" FACTORY_WATCH_HOURS \
+    GH_AUTH_RC=0 FACTORY_PROVIDER=grok XAI_API_KEY="$secret" \
+    FACTORY_CONTAINER_IMAGE="$image" FACTORY_WATCH_ROOT="$work/mode-0700" \
+    FACTORY_WATCH_HOURS="$v"
+done
+
 printf 'test-watcher-preflight: all passed\n'
 exit 0

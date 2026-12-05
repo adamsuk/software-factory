@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - With `FACTORY_PROVIDER=claudecode` the watcher's parsers could not read the adapter's plain-text reply, so every independent review escalated as "not parseable" and Dependabot triage re-ran every cycle. `run_grok` now wraps a non-JSON adapter reply as `{"result": "<reply>"}` (`wrap_plain_reply`); a JSON object, and the whole `grok` path, is left unchanged. New `scripts/test-watcher-plain-reply.sh`; existing tests: none changed (#589).
 
+## 2026-12-04 (watcher working hours from an env var)
+
+### Added
+
+- `FACTORY_WATCH_HOURS` (`HH-HH`, Europe/London, start inclusive, end exclusive, `24` allowed as the end) sets the watcher's working-hours window for both lanes, `board-sync.sh` and `autopush.sh`, through shared helpers in `scripts/watcher/factory-env.sh`. Unset or empty keeps `07-24`. An invalid value fails `scripts/watcher-preflight.sh` (the compose entrypoint exits 66) and fails closed in the watcher. Log, status and header text show the configured window instead of the hard-coded one. New `scripts/test-watcher-hours.sh` and preflight cases; existing tests: added cases only, no assertion changed (#587).
+
 ## 2026-12-04 (appended tests are not a protected-path hit)
 
 ### Fixed
