@@ -1610,6 +1610,23 @@ write_untrusted_block() {
   } >> "$dest"
 }
 
+# The adapter prints plain text, but every parser reads the output file as a JSON
+# envelope (.text // .result). Wrap a plain-text reply as {"result": "<reply>"};
+# a file that is already a JSON object (the grok envelope) is left unchanged (#589).
+wrap_plain_reply() {
+  local f=$1 tmp
+  [[ -s $f ]] || return 0
+  if jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  tmp="${f}.wrap"
+  if jq -Rs '{result: .}' "$f" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$f"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 run_grok() {
   local kind=$1 repo=$2 ref=$3 turns=$4 cwd=$5 prompt=$6 schema=${7:-}
   if (( turns > 40 )); then
@@ -1827,6 +1844,7 @@ run_grok() {
   apply_factory_gh_app_token
   rm -f "$prompt_file"
   [[ -z ${tools:-} ]] || rm -rf -- "$tools"
+  [[ $provider == grok ]] || wrap_plain_reply "$out"
   cost=$(jq -r '.total_cost_usd // .cost_usd // empty' "$out" 2>/dev/null || true)
   stop=$(jq -r '.stopReason // empty' "$out" 2>/dev/null || true)
   result="exit-${rc}"
@@ -4940,11 +4958,11 @@ parse_dependabot_output() {
       | select(ok($v))
       | $v, reasons($o);
     (obj_of(.structured_output // .structuredOutput // null)) as $s
-    | (obj_of(.text // null)) as $t
+    | (obj_of(.text // .result // null)) as $t
     | if ($s | type) == "object" and ok(verdict_of($s)) then emit($s)
       elif ($t | type) == "object" and ok(verdict_of($t)) then emit($t)
       else
-        ((.text // "")
+        ((.text // .result // "")
           | split("\n")
           | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
           | map(select(test("^VERDICT: (SAFE|NEEDS-FIX|CLOSE)$")))

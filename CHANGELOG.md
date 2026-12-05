@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-05 (watcher reads plain-text adapter replies)
+
+### Fixed
+
+- With `FACTORY_PROVIDER=claudecode` the watcher's parsers could not read the adapter's plain-text reply, so every independent review escalated as "not parseable" and Dependabot triage re-ran every cycle. `run_grok` now wraps a non-JSON adapter reply as `{"result": "<reply>"}` (`wrap_plain_reply`); a JSON object, and the whole `grok` path, is left unchanged. New `scripts/test-watcher-plain-reply.sh`; existing tests: none changed (#589).
+
 ## 2026-12-04 (appended tests are not a protected-path hit)
 
 ### Fixed
