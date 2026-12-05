@@ -3,7 +3,7 @@
 # boundaries, for FACTORY_WATCH_HOURS=08-22 and for the default 07-24.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=scripts/watcher/factory-env.sh
+# shellcheck source=scripts/watcher/factory-env.sh disable=SC1091 # not in the scripts/*.sh input list
 source "$here/watcher/factory-env.sh"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
