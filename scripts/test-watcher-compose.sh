@@ -143,6 +143,8 @@ FAKE
 cat > "$fake/scripts/watcher/watch.sh" << 'FAKE'
 #!/usr/bin/env bash
 printf 'watch lane=%s token_prefix=%s\n' "$LANE" "${GH_TOKEN:0:4}" >> "$FAKE_LOG"
+git config --get-all credential.https://github.com.helper > "$FAKE_LOG.helper" 2>&1 || true
+git config --get-all user.name > "$FAKE_LOG.opcfg" 2>&1 || true
 printf '%s <%s> / %s <%s>\n' "${GIT_AUTHOR_NAME-}" "${GIT_AUTHOR_EMAIL-}" "${GIT_COMMITTER_NAME-}" "${GIT_COMMITTER_EMAIL-}" > "$FAKE_LOG.ident"
 FAKE
 chmod +x "$fake"/scripts/*.sh "$fake"/scripts/watcher/*.sh
@@ -180,6 +182,25 @@ done
 tname="an identity the operator set is kept (#581)"
 [[ $(run_entry "${good[@]}" GIT_AUTHOR_NAME=Op GIT_AUTHOR_EMAIL=op@example.com) -eq 0 ]] || fail "start failed"
 [[ $(cat "$work/log.ident") == "Op <op@example.com> / Op <op@example.com>" ]] || fail "identity: $(cat "$work/log.ident")"
+pass
+
+for lane in main build; do
+  tname="the $lane lane's git uses gh as the credential helper (#591)"
+  [[ $(run_entry "${good[@]}" LANE=$lane) -eq 0 ]] || fail "start failed"
+  [[ $(cat "$work/log.helper") == "!gh auth git-credential" ]] || fail "helper: $(cat "$work/log.helper")"
+  pass
+done
+
+tname="operator GIT_CONFIG_* entries are kept next to the credential helper (#591)"
+[[ $(run_entry "${good[@]}" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Operator) -eq 0 ]] || fail "start failed"
+[[ $(cat "$work/log.opcfg") == Operator ]] || fail "operator entry lost: $(cat "$work/log.opcfg")"
+[[ $(cat "$work/log.helper") == "!gh auth git-credential" ]] || fail "helper: $(cat "$work/log.helper")"
+pass
+
+tname="the credential helper config holds no token and writes no file (#591)"
+[[ $(run_entry "${good[@]}" FAKE_TOKEN=ghs_secretvalue) -eq 0 ]] || fail "start failed"
+if grep -q ghs_secretvalue "$work/out" "$work/log.helper"; then fail "the token reached the helper config or output"; fi
+[[ ! -e "$work/.gitconfig" && ! -e "$work/.git-credentials" ]] || fail "a git config file was written"
 pass
 
 for name in FACTORY_GH_APP_ID FACTORY_GH_APP_INSTALLATION_ID FACTORY_GH_APP_KEY_FILE; do

@@ -67,6 +67,17 @@ person. It then runs `scripts/watcher-preflight.sh` (exit 66 on failure) and
 starts the lane. A watcher stuck restarting with one of those codes is a
 configuration problem: read the log line.
 
+**Git pushes.** `gh` reads `GH_TOKEN`, plain `git` does not. The entrypoint
+therefore sets a git credential helper for `https://github.com` that runs
+`gh auth git-credential`, which hands git the current `GH_TOKEN` (the bot's
+installation token, refreshed by `run-work-order.sh` and `watch.sh` before they
+push). It is set through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
+`GIT_CONFIG_VALUE_n` in the environment, appended after any `GIT_CONFIG_*`
+entries you set yourself, so no `.gitconfig`, remote URL or file holds a token.
+Check with `docker compose exec watcher-build git config --get-all credential.https://github.com.helper`
+(expect `!gh auth git-credential`). A change to the entrypoint needs
+`docker compose up -d --build`.
+
 ## 3. Start, stop, logs
 
 ```bash
