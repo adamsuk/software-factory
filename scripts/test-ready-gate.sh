@@ -101,6 +101,12 @@ case "$1 $2" in
     case "$2" in
       */reviews) cat "$d/cr-reviews.json" ;;
       */comments) cat "$d/cr-comments.json" ;;
+      */compare/*)
+        # pr-status.sh reads the compare file list for its advisory tier.
+        # No fixture means an empty change. These tests do not assert on tier.
+        if [[ -f "$d/compare.fail" ]]; then exit 1; fi
+        if [[ -f "$d/compare.tsv" ]]; then cat "$d/compare.tsv"; fi
+        ;;
       *) exit 99 ;;
     esac
     ;;
@@ -607,7 +613,9 @@ pass
 
 # --- the watcher wiring and board-sync --------------------------------------
 
-for w in watch.sh watch.new.sh; do
+# One script, two lanes (#520): watch.new.sh is a wrapper.
+# shellcheck disable=SC2043
+for w in watch.sh; do
   tname="${w}-calls-the-gate-before-any-ready-or-merge-decision"
   f="$here/watcher/$w"
   call=$(awk '/^merge_gate\(\)/ { in_fn = 1 } in_fn && /run_ready_gate "\$repo" "\$pr" "\$GATE_SHA"/ { print NR; exit }' "$f")

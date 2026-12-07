@@ -38,7 +38,9 @@ export PATH="$work/bin:$PATH"
 printf '%s\n' '{"max_grok_build_runs_per_week":20,"max_grok_build_runs_per_day":20,"max_runs_per_loop":5,"max_coderabbit_requests_per_hour":8}' > "$FACTORY_BUDGET_FILE"
 
 for lane in watch watch.new; do
-  script="$root/scripts/watcher/${lane}.sh"
+  # One script, two lanes (#520): watch.new is watch.sh run with LANE=build.
+  script="$root/scripts/watcher/${lane%.new}.sh"
+  if [[ $lane == watch.new ]]; then export LANE=build; else export LANE=main; fi
 
   tname="$lane: @coderabbitai commands post without the App token"
   : > "$GH_LOG"

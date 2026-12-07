@@ -51,7 +51,7 @@ if grep -q 'export GH_TOKEN' "$helper"; then
 fi
 
 tname="call-sites"
-for rel in scripts/run-work-order.sh scripts/watcher/watch.sh scripts/watcher/watch.new.sh; do
+for rel in scripts/run-work-order.sh scripts/watcher/watch.sh; do
   grep -q 'gh-app-token.sh' "$root/$rel" || fail "$rel does not invoke gh-app-token.sh"
   grep -F -q 'env -u GH_TOKEN -u GITHUB_TOKEN' "$root/$rel" \
     || fail "$rel does not clear GH_TOKEN and GITHUB_TOKEN for grok"
@@ -62,12 +62,8 @@ grep -F -q 'env -u GH_TOKEN -u GITHUB_TOKEN grok' "$root/scripts/run-work-order.
 grep -F -q 'timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}"' \
   "$root/scripts/watcher/watch.sh" || fail "watch.sh grok invocation does not clear tokens"
 # shellcheck disable=SC2016  # literal source text, not expansion
-grep -F -q 'timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}"' \
-  "$root/scripts/watcher/watch.new.sh" || fail "watch.new.sh grok invocation does not clear tokens"
-# shellcheck disable=SC2016  # literal source text, not expansion
 merge_line='timeout 120 gh pr merge "$pr" -R "$repo" --squash --delete-branch --match-head-commit "$sha" || rc=$?'
 grep -F -q "$merge_line" "$root/scripts/watcher/watch.sh" || fail "watch.sh merge command changed"
-grep -F -q "$merge_line" "$root/scripts/watcher/watch.new.sh" || fail "watch.new.sh merge command changed"
 grep -q 'merge: false' "$root/.github/factory.yml" || fail "agents.merge is not false"
 
 # --- fakes ------------------------------------------------------------------
@@ -503,10 +499,8 @@ printf '%s\n' "$((expires_epoch - 3600))" > "$tmpdir/now"
 
 check_caller_set "$root/scripts/run-work-order.sh"
 check_caller_set "$root/scripts/watcher/watch.sh"
-check_caller_set "$root/scripts/watcher/watch.new.sh"
 check_caller_unset "$root/scripts/run-work-order.sh"
 check_caller_unset "$root/scripts/watcher/watch.sh"
-check_caller_unset "$root/scripts/watcher/watch.new.sh"
 
 tname="main-does-not-export"
 # shellcheck disable=SC2016  # script runs in the child bash, not here
@@ -550,7 +544,8 @@ bash "$helper" >"$out" 2>"$err"
 [[ ! -s $err ]] || fail "stateless cache hit wrote to stderr"
 
 tname="redact-ghs"
-for rel in scripts/watcher/watch.sh scripts/watcher/watch.new.sh; do
+# shellcheck disable=SC2043  # one script, two lanes (#520)
+for rel in scripts/watcher/watch.sh; do
   awk '
     /^redact\(\)/ { on = 1 }
     on { print }
@@ -569,7 +564,8 @@ done
 # that copy. The repo tree keeps it one directory up, at scripts/gh-app-token.sh.
 # A file beside the script wins over ../gh-app-token.sh.
 tname="watcher-helper-locations"
-for rel in scripts/watcher/watch.sh scripts/watcher/watch.new.sh; do
+# shellcheck disable=SC2043  # one script, two lanes (#520)
+for rel in scripts/watcher/watch.sh; do
   # shellcheck disable=SC2016  # literal source text, not expansion
   grep -F -q 'The .early step must also stage gh-app-token.sh in $FACTORY_WATCH_ROOT.' \
     "$root/$rel" || fail "$rel missing .early helper note"
@@ -641,7 +637,8 @@ EOF
 chmod +x "$login_root/bin/gh"
 : > "$login_root/gh.log"
 
-for rel in scripts/watcher/watch.sh scripts/watcher/watch.new.sh; do
+# shellcheck disable=SC2043  # one script, two lanes (#520)
+for rel in scripts/watcher/watch.sh; do
   awk '
     /^cycle\(\)/ { in_fn = 1; next }
     in_fn && /^}/ { exit }
@@ -835,7 +832,8 @@ rm -f "$tmpdir/app-http"
 rm -f "$slug_cache"
 printf '%s\n' 'gate-bot-slug' > "$tmpdir/slug-body"
 
-for rel in scripts/watcher/watch.sh scripts/watcher/watch.new.sh; do
+# shellcheck disable=SC2043  # one script, two lanes (#520)
+for rel in scripts/watcher/watch.sh; do
   # shellcheck disable=SC2016  # literal source text, not expansion
   grep -F -q 'bash "$helper" --slug' "$root/$rel" \
     || fail "$rel does not ask the helper for the app slug"

@@ -29,7 +29,7 @@
 # LANE (default main) chooses the process. LANE=build is a second watcher:
 # lock file watch-build.lock, log file watch-build.log, and a [build] prefix
 # on each log line. It does not write status.md. Each cycle keeps the 180s
-# sleep and the 08:00-22:00 Europe/London window, and runs only collect_issues
+# sleep and the Europe/London working-hours window (FACTORY_WATCH_HOURS, default 07-24), and runs only collect_issues
 # and step_build. It still honours PAUSE and re-reads DAY_CAP and WEEK_CAP
 # from the budget file and the ledger. Its LOOP_CAP is 1 build per cycle.
 # LANE=main skips step_build while watch-build.lock is held (flock -n) and
@@ -369,10 +369,7 @@ repo_name() {
 }
 
 in_hours() {
-  local hour
-  hour=$(TZ=Europe/London date +%H)
-  hour=$((10#$hour))
-  (( hour >= 7 && hour < 24 ))
+  factory_in_hours
 }
 
 refresh_clock() {
@@ -1610,6 +1607,23 @@ write_untrusted_block() {
   } >> "$dest"
 }
 
+# The adapter prints plain text, but every parser reads the output file as a JSON
+# envelope (.text // .result). Wrap a plain-text reply as {"result": "<reply>"};
+# a file that is already a JSON object (the grok envelope) is left unchanged (#589).
+wrap_plain_reply() {
+  local f=$1 tmp
+  [[ -s $f ]] || return 0
+  if jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  tmp="${f}.wrap"
+  if jq -Rs '{result: .}' "$f" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$f"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 run_grok() {
   local kind=$1 repo=$2 ref=$3 turns=$4 cwd=$5 prompt=$6 schema=${7:-}
   if (( turns > 40 )); then
@@ -1642,10 +1656,15 @@ run_grok() {
     # adapter is in cwd. The role is foreman, the planning station that writes
     # (stations/README.md, "Which roles may write"); intake is read-only.
     plan) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
+    # foreman (#405): the build foreman writes a work order from a fresh
+    # home-repo clone, so, like plan, the adapter is in cwd and the role is
+    # foreman. The orders directory is mounted read-write below, for every
+    # provider, and the sandbox and deny rules are the same for all of them.
+    foreman) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
   esac
   if [[ $provider != grok ]]; then
     adapter="${adapter_root}/adapters/${provider}/run.sh"
-    if [[ ! -f $adapter && $kind != triage && $kind != plan ]]; then
+    if [[ ! -f $adapter && $kind != triage && $kind != plan && $kind != foreman ]]; then
       adapter_root=$(ensure_work_clone "$HOME_REPO" 2>/dev/null) || adapter_root=""
       adapter="${adapter_root}/adapters/${provider}/run.sh"
     fi
@@ -1673,10 +1692,10 @@ run_grok() {
   # The plan prompt files issues with gh whichever provider runs it (#404), so
   # plan gets the token for every provider; the other two stay grok-only.
   case $kind in
-    foreman|dependabot-triage)
+    dependabot-triage)
       [[ $provider != grok || -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
       ;;
-    plan)
+    foreman|plan)
       [[ -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
       ;;
   esac
@@ -1802,6 +1821,10 @@ run_grok() {
     fi
     local -a gh_fwd=()
     (( ! grok_gh_token )) || gh_fwd=(--forward GH_TOKEN)
+    if [[ $kind == foreman ]]; then
+      mkdir -p "$ORDERS"
+      gh_fwd+=(--rw "$ORDERS")
+    fi
     grok_cmd=(bash "$in_container" --provider "$provider" --workdir "$cwd" --forward FACTORY_MODEL ${gh_fwd[@]+"${gh_fwd[@]}"}
       --ro "$adapter_root" --ro "$prompt_file" --
       bash "$adapter" --role "$role" --prompt "$prompt_file" --workdir "$cwd" --repo "$repo" --issue "$ref")
@@ -1818,6 +1841,7 @@ run_grok() {
   apply_factory_gh_app_token
   rm -f "$prompt_file"
   [[ -z ${tools:-} ]] || rm -rf -- "$tools"
+  [[ $provider == grok ]] || wrap_plain_reply "$out"
   cost=$(jq -r '.total_cost_usd // .cost_usd // empty' "$out" 2>/dev/null || true)
   stop=$(jq -r '.stopReason // empty' "$out" 2>/dev/null || true)
   result="exit-${rc}"
@@ -4608,12 +4632,12 @@ step_build() {
       continue
     fi
     if ! grok_job_available 2 "$repo" "$num"; then
-      log "defer build ${repo}#${num} (needs 2 grok runs: foreman + wrapper)"
+      log "defer build ${repo}#${num} (needs 2 ${FACTORY_PROVIDER:-grok} runs: foreman + wrapper)"
       grok_stop_step && return 0
       continue
     fi
     if (( DRY )); then
-      note "DRY-RUN would build ${repo}#${num} target ${target}: label factory:building, clone software-factory main, grok a work order to ${ORDERS}/${slug}-${num}.md from agents/roles/foreman.md, run scripts/run-work-order.sh --push, open a PR if needed, comment @coderabbitai review, label factory:review"
+      note "DRY-RUN would build ${repo}#${num} target ${target}: label factory:building, clone software-factory main, run ${FACTORY_PROVIDER:-grok} to write a work order to ${ORDERS}/${slug}-${num}.md from agents/roles/foreman.md, run scripts/run-work-order.sh --push, open a PR if needed, comment @coderabbitai review, label factory:review"
       mark_grok_job "$repo" "$num" 2
       continue
     fi
@@ -4752,10 +4776,10 @@ step_build() {
       note "build done ${repo}#${num} -> ${wo_repo}#${pr_num:-?} factory:review"
       continue
     else
-      log "foreman grok did not produce a work order for ${repo}#${num}"
+      log "foreman run did not produce a work order for ${repo}#${num}"
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
-        "${repo}#${num} foreman grok did not write ${order}." || true
+        "${repo}#${num} foreman run did not write ${order}." || true
       # A grok start already took the slot. If grok never started, stop so
       # one missing CLI does not block every ready issue.
       if [[ -n ${GROK_TARGETS["${repo}#${num}"]:-} ]]; then
@@ -4931,11 +4955,11 @@ parse_dependabot_output() {
       | select(ok($v))
       | $v, reasons($o);
     (obj_of(.structured_output // .structuredOutput // null)) as $s
-    | (obj_of(.text // null)) as $t
+    | (obj_of(.text // .result // null)) as $t
     | if ($s | type) == "object" and ok(verdict_of($s)) then emit($s)
       elif ($t | type) == "object" and ok(verdict_of($t)) then emit($t)
       else
-        ((.text // "")
+        ((.text // .result // "")
           | split("\n")
           | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
           | map(select(test("^VERDICT: (SAFE|NEEDS-FIX|CLOSE)$")))
@@ -5642,10 +5666,12 @@ step_plan() {
 
 write_status() {
   refresh_counts
-  local tmp pause="no" mode="live" window="inside 08:00-22:00 Europe/London"
+  local tmp pause="no" mode="live" window label
+  label=$(factory_watch_label)
+  window="inside ${label} Europe/London"
   [[ -e $PAUSE ]] && pause="yes"
   (( DRY )) && mode="dry-run"
-  (( WINDOW_OPEN )) || window="outside 07:00-24:00 Europe/London (no merges, comments, or grok)"
+  (( WINDOW_OPEN )) || window="outside ${label} Europe/London (no merges, comments, or grok)"
   tmp=$(mktemp "${ROOT}/status.md.XXXXXX")
   {
     printf '%s\n\n' '# Factory watch'
@@ -5704,7 +5730,7 @@ step_status_only() {
 }
 
 write_heartbeat() {
-  # Every cycle, including dry-run and outside 07:00-24:00 Europe/London.
+  # Every cycle, including dry-run and outside the working-hours window.
   local ts
   ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if printf '%s\n' "$ts" > "$HEARTBEAT"; then
@@ -5890,9 +5916,9 @@ cycle() {
   else
     WINDOW_OPEN=0
     if [[ $LANE == build ]]; then
-      log "outside 07:00-24:00 Europe/London; build lane idle"
+      log "outside $(factory_watch_label) Europe/London; build lane idle"
     else
-      note "outside 07:00-24:00 Europe/London; status only"
+      note "outside $(factory_watch_label) Europe/London; status only"
     fi
   fi
   if [[ $LANE == build ]]; then
@@ -5912,8 +5938,13 @@ cycle() {
       step_conflict_fallback || log "conflict fallback step error"
       step_independent_review || log "independent review step error"
       step_fix_fallback || log "fix fallback step error"
-      # Main lane also builds (maintainer 26 Oct: pace). build-claim.lock plus the label re-read stop duplicates.
-      step_build || log "build step error"
+      # Main lane also builds (maintainer 26 Oct: pace) unless the build lane is
+      # alive. build-claim.lock plus the label re-read stop duplicates.
+      if build_lane_alive; then
+        log "skip step_build: build lane holds ${ROOT}/watch-build.lock"
+      else
+        step_build || log "build step error"
+      fi
       step_dependabot_triage || log "dependabot triage step error"
       step_triage || log "triage step error"
       step_plan || log "plan step error"

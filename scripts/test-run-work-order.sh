@@ -1737,6 +1737,108 @@ push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | c
 [[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
   || fail "require_building_label is not before git push (guard=$guard_line push=$push_line)"
 
+# --- identity is checked in the clone the commit happens in (#581) -----------
+# No global identity, a caller directory with a local one: the old up-front
+# check passed here and the commit failed after the whole build.
+tname="clone-identity-checked-before-builder"
+id_dir=$ROOT/ident
+mkdir -p "$id_dir/bin" "$id_dir/ws"
+new_repo "$id_dir/origin-src"
+echo x > "$id_dir/origin-src/f"
+git -C "$id_dir/origin-src" add f
+git -C "$id_dir/origin-src" commit -q -m init
+git clone -q --bare "$id_dir/origin-src" "$id_dir/origin.git"
+cat > "$id_dir/bin/gh" << EOF
+#!/usr/bin/env bash
+# gh repo clone <repo> <dir> -- --quiet
+[[ "\$1 \$2" == "repo clone" ]] && exec git clone -q "$id_dir/origin.git" "\$4"
+exit 0
+EOF
+for b in grok claude; do
+  printf '#!/usr/bin/env bash\ntouch "%s/builder-ran"\nexit 0\n' "$id_dir" > "$id_dir/bin/$b"
+done
+chmod +x "$id_dir/bin/gh" "$id_dir/bin/grok" "$id_dir/bin/claude"
+cat > "$id_dir/order.md" << 'ORDER'
+---
+repo: owner/repo
+issue: 5
+title: "fix: x"
+branch: factory/5-x
+base: main
+test_command: "true"
+---
+
+## Goal
+x
+ORDER
+new_repo "$id_dir/caller"
+code=0
+out=$(cd "$id_dir/caller" && env -i PATH="$id_dir/bin:$ORIG_PATH" HOME="$HOME" \
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 \
+  GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true \
+  FACTORY_WORKSPACE="$id_dir/ws" FACTORY_CONTAINER_IMAGE=fake-image:test \
+  bash "$here/run-work-order.sh" "$id_dir/order.md" 2>&1) || code=$?
+assert_eq "$code" 2
+[[ "$out" == *"set git user.name and user.email"* ]] || fail "missing identity message: $out"
+[[ ! -e "$id_dir/builder-ran" ]] || fail "the builder ran without an identity"
+
+# --- appended tests are not protected-path hits (#583) ----------------------
+tname="appended-test-not-a-hit"
+ap=$ROOT/append
+new_repo "$ap"
+(
+  cd "$ap"
+  mkdir src
+  printf 'test("a", () => {\n  expect(1).toBe(1)\n})\n' > src/model.test.ts
+  printf 'test("old", () => {})\n' > src/other.test.ts
+  printf 'x\n' > src/model.ts
+  git add -A && git commit -q -m init
+)
+ap_start=$(git -C "$ap" rev-parse HEAD)
+hits_after() {
+  (
+    cd "$ap" && git add -A && git commit -q -m step
+    git diff --no-renames --name-only --diff-filter=MDR "$ap_start" HEAD \
+      | grep -Ei "$tests_re" | drop_appended_tests "$ap_start" || true
+  )
+}
+printf 'test("b", () => {\n  expect(2).toBe(2)\n})\n' >> "$ap/src/model.test.ts"
+printf 'y\n' >> "$ap/src/model.ts"
+assert_eq "$(hits_after)" ""
+
+tname="changed-line-in-test-is-a-hit"
+sed -i 's/toBe(1)/toBe(3)/' "$ap/src/model.test.ts"
+assert_eq "$(hits_after)" "src/model.test.ts"
+
+tname="deleted-line-in-test-is-a-hit"
+git -C "$ap" reset -q --hard "$ap_start"
+printf 'test("a", () => {\n})\n' > "$ap/src/model.test.ts"
+assert_eq "$(hits_after)" "src/model.test.ts"
+
+for skip_line in 'test.only("b", () => {})' 'it.skip("b", () => {})' 'xit("b", () => {})' \
+  'xdescribe("b", () => {})' 'test.todo("b")' '  skip: true,' '@pytest.mark.skip' \
+  '@unittest.skip("no")' '	t.Skip("no")'; do
+  tname="appended-skip-is-a-hit: $skip_line"
+  git -C "$ap" reset -q --hard "$ap_start"
+  printf '%s\n' "$skip_line" >> "$ap/src/model.test.ts"
+  assert_eq "$(hits_after)" "src/model.test.ts"
+done
+
+tname="deleted-test-file-is-a-hit"
+git -C "$ap" reset -q --hard "$ap_start"
+rm "$ap/src/other.test.ts"
+assert_eq "$(hits_after)" "src/other.test.ts"
+
+tname="renamed-test-file-is-a-hit"
+git -C "$ap" reset -q --hard "$ap_start"
+git -C "$ap" mv src/other.test.ts src/renamed.test.ts
+assert_eq "$(hits_after)" "src/other.test.ts"
+
+tname="main-uses-test-path-hits"
+# shellcheck disable=SC2016 # matching the source text, not expanding
+[[ "$(declare -f main)" == *'drop_appended_tests "$start"'* ]] \
+  || fail "main does not call drop_appended_tests"
+
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
 : "$title" "$issue" "$base" "$tests"

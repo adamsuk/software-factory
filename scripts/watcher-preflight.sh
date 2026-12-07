@@ -51,14 +51,9 @@ check_grok() {
   fi
 }
 
-# The build foreman always calls grok, whatever FACTORY_PROVIDER is. When
-# FACTORY_WATCHER_BUILDS=off that step does not run, so a non-grok provider
-# does not need the grok CLI or credential. A grok provider still does.
-grok_for_builds=1
-if [[ ${FACTORY_WATCHER_BUILDS:-} == off ]]; then
-  grok_for_builds=0
-fi
-
+# The build foreman follows FACTORY_PROVIDER like every other station (#405),
+# so each provider is checked for its own CLI and credential only, whether
+# FACTORY_WATCHER_BUILDS is on or off.
 case $provider in
   grok)
     check_grok
@@ -68,9 +63,6 @@ case $provider in
       note_missing "claude"
     fi
     [[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || note_missing "CLAUDE_CODE_OAUTH_TOKEN"
-    if [[ $grok_for_builds -eq 1 ]]; then
-      check_grok
-    fi
     ;;
   opencode)
     if ! command -v opencode > /dev/null 2>&1 && [[ $image_set -eq 0 ]]; then
@@ -79,11 +71,22 @@ case $provider in
     if [[ -z ${OPENCODE_API_KEY:-} && -z ${OPENROUTER_API_KEY:-} && -z ${OPENAI_API_KEY:-} && -z ${ANTHROPIC_API_KEY:-} ]]; then
       note_missing "OPENCODE_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY"
     fi
-    if [[ $grok_for_builds -eq 1 ]]; then
-      check_grok
-    fi
     ;;
 esac
+
+# FACTORY_WATCH_HOURS: HH-HH, start hour inclusive, end hour exclusive (0-24),
+# start before end; unset or empty is the default 07-24. Same rule as
+# factory_watch_hours in scripts/watcher/factory-env.sh, duplicated because this
+# script does not source it. An invalid value is never replaced by a wider
+# window, and the value is not printed.
+if [[ -n ${FACTORY_WATCH_HOURS:-} ]]; then
+  if [[ $FACTORY_WATCH_HOURS =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]] \
+    && (( 10#${BASH_REMATCH[1]} < 10#${BASH_REMATCH[2]} && 10#${BASH_REMATCH[2]} <= 24 )); then
+    :
+  else
+    note_missing "FACTORY_WATCH_HOURS (valid HH-HH, start before end, hours 0-24)"
+  fi
+fi
 
 # Runtime: FACTORY_CONTAINER_RUNTIME if set (it must exist), else the first of
 # podman, docker, nerdctl on PATH. Same order as scripts/container-env.sh.

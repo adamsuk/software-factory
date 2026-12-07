@@ -3,9 +3,11 @@
 Bring up the main lane and the build lane on a maintainer's machine.
 
 - Main lane: `scripts/watcher/watch.sh`
-- Build lane: `scripts/watcher/watch.new.sh` with `LANE=build`
+- Build lane: `scripts/watcher/watch.sh` with `LANE=build` (`watch.new.sh` is a short wrapper that sets it)
 
 `scripts/watcher-preflight.sh` checks the settings below. It exits 0 when every one is present. Otherwise it exits non-zero and prints `watcher-preflight: missing <name>` for each missing variable, command or path. Its output is names only.
+
+To run both lanes in Docker with restarts, see `docs/runbooks/compose-watcher.md`.
 
 Part of #386. Lane behaviour is unchanged. See `scripts/watcher/README.md` for what the lanes do once they are running.
 
@@ -14,8 +16,8 @@ Part of #386. Lane behaviour is unchanged. See `scripts/watcher/README.md` for w
 | Variable | When it is required | Meaning |
 | --- | --- | --- |
 | `FACTORY_PROVIDER` | optional | `grok` (the default when unset), `claudecode` or `opencode`. |
-| `FACTORY_WATCHER_BUILDS` | optional | `on` (the default when unset) or `off`. The build foreman always runs through Grok, so when this is not `off` the preflight also runs the Grok CLI and credential checks for `claudecode` and `opencode`. When it is `off`, those providers do not need Grok. |
-| `XAI_API_KEY` | Grok credential, unless `FACTORY_GROK_AUTH_FILE` is set | API-key credential. Required for `FACTORY_PROVIDER=grok`, and for `claudecode` or `opencode` unless `FACTORY_WATCHER_BUILDS=off`. |
+| `FACTORY_WATCHER_BUILDS` | optional | `on` (the default when unset) or `off`. The build foreman follows `FACTORY_PROVIDER` like every other station, so builds run on `grok`, `claudecode` or `opencode`, chosen by that one setting. The preflight checks only the chosen provider's own CLI and credential, whether this is `on` or `FACTORY_WATCHER_BUILDS=off`. |
+| `XAI_API_KEY` | Grok credential, unless `FACTORY_GROK_AUTH_FILE` is set | API-key credential. Required only for `FACTORY_PROVIDER=grok` (or unset). `claudecode` and `opencode` need their own credential instead, including for builds. |
 | `FACTORY_GROK_BIN` | optional | Executable file: the host `grok` binary. Accepted as the grok CLI when it is set. Checked on its own; the auth file does not need it. |
 | `FACTORY_GROK_AUTH_FILE` | Grok credential when `XAI_API_KEY` is unset | Readable absolute path of the subscription login file. Sufficient on its own, with or without `FACTORY_GROK_BIN`. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claudecode` | Claude Code credential (`claude setup-token`). |
@@ -35,7 +37,7 @@ The same names are in `stations/run-factory.md` (provider credentials) and `scri
 ## Commands and paths the preflight checks
 
 - `gh` is on `PATH`, and `gh auth status` exits 0. The status text is discarded.
-- Grok CLI: `grok` on `PATH`, or an executable `FACTORY_GROK_BIN`, or `FACTORY_CONTAINER_IMAGE` (the image carries the CLI). The credential is `XAI_API_KEY`, or a readable absolute `FACTORY_GROK_AUTH_FILE` on its own. These checks run for `FACTORY_PROVIDER=grok`, and also for `claudecode` and `opencode` unless `FACTORY_WATCHER_BUILDS=off`, because the build foreman always runs through Grok.
+- Grok CLI: `grok` on `PATH`, or an executable `FACTORY_GROK_BIN`, or `FACTORY_CONTAINER_IMAGE` (the image carries the CLI). The credential is `XAI_API_KEY`, or a readable absolute `FACTORY_GROK_AUTH_FILE` on its own. These checks run only for `FACTORY_PROVIDER=grok` (or unset): the build foreman follows `FACTORY_PROVIDER`, so `claudecode` and `opencode` need no Grok CLI or credential, with builds on or off.
 - Claude Code CLI: `claude` on `PATH`, or `FACTORY_CONTAINER_IMAGE`.
 - opencode CLI: `opencode` on `PATH`, or `FACTORY_CONTAINER_IMAGE`.
 - Container runtime: `FACTORY_CONTAINER_RUNTIME` when that variable is set, otherwise the first of `podman`, `docker` and `nerdctl` on `PATH`.
@@ -64,7 +66,7 @@ From the checkout:
 
 ```bash
 setsid nohup bash scripts/watcher/watch.sh >> nohup.out 2>&1 < /dev/null &
-setsid nohup env LANE=build bash scripts/watcher/watch.new.sh >> nohup.out 2>&1 < /dev/null &
+setsid nohup env LANE=build bash scripts/watcher/watch.sh >> nohup.out 2>&1 < /dev/null &
 ```
 
 When the lane scripts have been copied to `$FACTORY_WATCH_ROOT` (see `scripts/watcher/README.md`), the same two processes from that directory:
@@ -72,10 +74,10 @@ When the lane scripts have been copied to `$FACTORY_WATCH_ROOT` (see `scripts/wa
 ```bash
 cd "$FACTORY_WATCH_ROOT"
 setsid nohup bash ./watch.sh >> nohup.out 2>&1 < /dev/null &
-setsid nohup env LANE=build bash ./watch.new.sh >> nohup.out 2>&1 < /dev/null &
+setsid nohup env LANE=build bash ./watch.sh >> nohup.out 2>&1 < /dev/null &
 ```
 
-The main lane is `watch.sh` with no `LANE` override. The build lane is `watch.new.sh` with `LANE=build`.
+The main lane is `watch.sh` with no `LANE` override. The build lane is the same `watch.sh` with `LANE=build`. `watch.new.sh` only runs `LANE=build exec watch.sh`, for units that still name it.
 
 ### systemd --user
 

@@ -1,0 +1,99 @@
+# The whole watcher on any Docker host: docker compose -f containers/watcher/compose.yaml up -d
+# See docs/runbooks/compose-watcher.md (#569).
+#
+# Station and work-order containers run in the dind sidecar, never on the
+# host's Docker daemon, and the host socket is not mounted anywhere. The
+# shared volume factory-work is mounted at the same path in dind and in the
+# watchers, because a bind mount is resolved by the daemon that starts the
+# container (the sidecar), not by the watcher.
+name: factory-watcher
+
+x-watcher: &watcher
+  image: localhost/factory-watcher:1
+  build:
+    context: ../..
+    dockerfile: containers/watcher/Containerfile
+  restart: unless-stopped
+  env_file: .env
+  environment: &watcher-env
+    DOCKER_HOST: tcp://dind:2375
+    FACTORY_CONTAINER_RUNTIME: docker
+    FACTORY_CONTAINER_IMAGE: ${FACTORY_CONTAINER_IMAGE:-localhost/factory-station:claude-2.1.322-gh-2.103.3}
+    FACTORY_CONTAINER_NETWORK: factory-egress
+    FACTORY_CONTAINER_PROXY: http://factory-egress-proxy:8888
+    FACTORY_GH_APP_KEY_FILE: /run/secrets/gh-app-key.pem
+    FACTORY_HOME: /srv/factory/home
+    FACTORY_CLONE_ROOT: /srv/factory/work/clones
+    FACTORY_WORKSPACE: /srv/factory/work/clones
+    TMPDIR: /srv/factory/work/tmp
+  volumes: &watcher-volumes
+    - factory-home:/srv/factory/home
+    - factory-work:/srv/factory/work
+    - type: bind
+      source: ${FACTORY_GH_APP_KEY_HOST_FILE:-./gh-app-key.pem}
+      target: /run/secrets/gh-app-key.pem
+      read_only: true
+      bind:
+        create_host_path: false
+  depends_on:
+    dind-setup:
+      condition: service_healthy
+
+services:
+  dind:
+    image: ${DIND_IMAGE:-docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce}
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - dind-data:/var/lib/docker
+      - factory-home:/srv/factory/home
+      - factory-work:/srv/factory/work
+    healthcheck:
+      test: ["CMD", "docker", "-H", "tcp://127.0.0.1:2375", "info"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Builds the station and proxy images in dind, creates the internal network
+  # and runs the egress proxy there; then idles so it is healthy for the lanes.
+  dind-setup:
+    image: localhost/factory-watcher:1
+    build:
+      context: ../..
+      dockerfile: containers/watcher/Containerfile
+    user: "0"
+    restart: unless-stopped
+    entrypoint: ["/opt/software-factory/containers/watcher/dind-setup.sh"]
+    environment:
+      DOCKER_HOST: tcp://dind:2375
+    volumes:
+      - factory-home:/srv/factory/home
+      - factory-work:/srv/factory/work
+    depends_on:
+      dind:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/dind-setup.ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 90
+      start_period: 30s
+
+  watcher-main:
+    <<: *watcher
+    environment:
+      <<: *watcher-env
+      LANE: main
+
+  watcher-build:
+    <<: *watcher
+    environment:
+      <<: *watcher-env
+      LANE: build
+
+volumes:
+  dind-data:
+  factory-home:
+  factory-work:

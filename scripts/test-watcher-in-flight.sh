@@ -370,7 +370,8 @@ cases=(
   t_steps_still_run
   t_cap_only_build
 )
-for script in "$root/scripts/watcher/watch.sh" "$root/scripts/watcher/watch.new.sh"; do
+# shellcheck disable=SC2066  # one script, two lanes (#520)
+for script in "$root/scripts/watcher/watch.sh"; do
   for name in "${cases[@]}"; do
     run_case "$script" "$name"
   done
