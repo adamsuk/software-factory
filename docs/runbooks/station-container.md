@@ -65,6 +65,7 @@ The proxy allows `CONNECT` to port 443 on the hosts in
 | `api.anthropic.com` | Claude Code's model API |
 | `api.x.ai`, `cli-chat-proxy.grok.com` | Grok's model API (the second is what a subscription login uses) |
 | `api.github.com`, `github.com` | `gh` reads, `scripts/station-post.sh` writes, git fetch and push |
+| `registry.npmjs.org` | `npm ci` for a Node repo's tests. The station image sets `npm_config_ignore_scripts=true`, so no dependency install script runs |
 
 A change to that list is a change to the file and a rebuild of the proxy image.
 

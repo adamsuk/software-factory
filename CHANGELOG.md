@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-07 (station containers can install npm packages)
+
+### Changed
+
+- The egress proxy now allows `registry.npmjs.org`, so a builder can run `npm ci` for a Node repo's tests (line and viva builds stalled on refused CONNECTs). The station image sets `npm_config_ignore_scripts=true`, so no dependency install script runs beside the GitHub and model credentials. Runbook table updated. New case in `scripts/test-build-station-image.sh` checks both; existing tests: none changed.
+
 ## 2026-12-05 (watcher reads plain-text adapter replies)
 
 ### Fixed
