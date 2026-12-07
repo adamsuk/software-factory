@@ -1624,6 +1624,24 @@ wrap_plain_reply() {
   fi
 }
 
+# Whether run_grok forwards GH_TOKEN to a run of this kind. The four kinds
+# whose prompts tell the agent to call gh get it: triage posts its comment and
+# sets labels (#599), foreman reads factory.yml, dependabot-triage reads checks,
+# plan files child issues. Every provider gets it the same way (#404, #599).
+# Only when the App is configured, so it is the bot's one-hour installation
+# token and never an operator's own login, and only an installation token
+# (ghs_) (#210): a GH_TOKEN the host exported itself is a person's token even
+# when the App is configured. Every other kind runs with GH_TOKEN cleared.
+# scripts/test-watch-gh-token.sh checks this set against the prompts.
+run_grok_gets_gh_token() {
+  case $1 in
+    triage|foreman|plan|dependabot-triage)
+      [[ -n ${FACTORY_GH_APP_ID:-} && ${GH_TOKEN:-} == ghs_* ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 run_grok() {
   local kind=$1 repo=$2 ref=$3 turns=$4 cwd=$5 prompt=$6 schema=${7:-}
   if (( turns > 40 )); then
@@ -1684,21 +1702,7 @@ run_grok() {
   prompt_file=$(mktemp "${STATE}/grok-prompt.XXXXXX" 2>/dev/null || mktemp "${TMPDIR:-/tmp}/grok-prompt.XXXXXX") || return 1
   cp "$prompt" "$prompt_file" || { rm -f "$prompt_file"; return 1; }
   local grok_gh_token=0
-  # The three kinds whose prompts tell grok to call gh get GH_TOKEN, and only
-  # when the App is configured, so it is the bot's one-hour installation token
-  # and never an operator's own login. Every other kind runs with it cleared.
-  # Only an installation token (ghs_) is ever forwarded (#210): a GH_TOKEN the
-  # host exported itself is a person's token even when the App is configured.
-  # The plan prompt files issues with gh whichever provider runs it (#404), so
-  # plan gets the token for every provider; the other two stay grok-only.
-  case $kind in
-    dependabot-triage)
-      [[ $provider != grok || -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
-      ;;
-    foreman|plan)
-      [[ -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
-      ;;
-  esac
+  ! run_grok_gets_gh_token "$kind" || grok_gh_token=1
   if [[ $provider == grok && ${FACTORY_GROK_ON_HOST:-} == host-is-a-disposable-sandbox ]]; then
     # The one way to start grok outside the station container (#440): for a
     # watcher host that is itself a disposable sandbox with its own egress
@@ -1750,10 +1754,11 @@ run_grok() {
     # credential come from the image and XAI_API_KEY, or from FACTORY_GROK_BIN
     # and FACTORY_GROK_AUTH_FILE (scripts/container-env.sh).
     #
-    # GitHub token: none, except for the three kinds whose prompts tell grok
-    # to call gh (foreman reads factory.yml, dependabot-triage reads checks,
-    # plan files child issues). In the container there is no host gh login to
-    # fall back on, so those three get GH_TOKEN, by name, and only when the
+    # GitHub token: none, except for the four kinds whose prompts tell grok
+    # to call gh (run_grok_gets_gh_token: triage posts and labels, foreman
+    # reads factory.yml, dependabot-triage reads checks, plan files child
+    # issues). In the container there is no host gh login to fall back on,
+    # so those four get GH_TOKEN, by name, and only when the
     # App is configured: then it is the bot's one-hour installation token
     # (apply_factory_gh_app_token). Without the App, GH_TOKEN could be the
     # operator's own login, and that is never handed to a model. The App key
@@ -1811,7 +1816,8 @@ run_grok() {
     # station container, never on this host (#418, #424): only the checkout
     # (rw), the home-repo clone that holds the adapter (ro) and the prompt (ro)
     # are mounted, and only the provider's own credential is forwarded. No
-    # GitHub token: this watcher does the GitHub writes itself. On a host with
+    # GitHub token, except for the kinds in run_grok_gets_gh_token, whose
+    # prompts tell the agent to call gh (#599). On a host with
     # no image, restricted network or credential the run exits 9 and starts nothing.
     local in_container="${adapter_root}/scripts/station-container.sh"
     if [[ ! -f $in_container ]]; then

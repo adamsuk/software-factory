@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-07 (triage station gets the bot's GitHub token)
+
+### Fixed
+
+- The watcher's triage runs could not post their comment or set labels, because `run_grok` cleared `GH_TOKEN` for the `triage` kind while its prompt tells the agent to use `gh`; issues stayed at `factory:triage` and each retry spent a budget run. The decision is now one function, `run_grok_gets_gh_token`: `triage`, `foreman`, `plan` and `dependabot-triage` (the kinds whose prompts call `gh`) get `GH_TOKEN` only when `FACTORY_GH_APP_ID` is set and the token is a `ghs_` installation token (#210), for every provider. `dependabot-triage` was grok-only before, though its prompt runs `gh pr checks` whichever provider runs it. `review`, `fix` and `conflict` still never get it. New `scripts/test-watch-gh-token.sh`, which also checks every prompt that calls `gh` against the forwarded set; existing tests: none changed (#599).
+
 ## 2026-12-05 (watcher reads plain-text adapter replies)
 
 ### Fixed
