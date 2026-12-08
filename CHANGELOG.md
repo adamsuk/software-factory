@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) now runs the adapter for `FACTORY_PROVIDER` instead of always calling grok (#406, part of #400). Its cwd is a target-repo checkout, so, like `review`, the adapter is looked up in the home-repo clone and the checkout is passed as `--workdir`. The role is `foreman`, the write-capable role, as for `plan` and `foreman`. Sandbox and deny rules are the same for every provider, and `conflict` still gets no `GH_TOKEN`. With `FACTORY_PROVIDER` unset or `grok` the grok command line is unchanged. New cases in `scripts/test-watcher-provider.sh`; existing assertions: none changed. `watch.new.sh` has no conflict call site and is untouched.
+## 2026-12-08 (fix call site on the provider seam)
+
+### Changed
+
+- The watcher's `fix` call site (`run_grok fix`) now goes through the provider seam like triage, review, plan and foreman: with `FACTORY_PROVIDER` set to a non-grok provider it runs `adapters/<provider>/run.sh` with role `builder` (the role that may write to a clone), the adapter taken from the home-repo clone and the PR checkout passed as `--workdir`, with the same sandbox, mounts and deny rules. With it unset or `grok` the grok command line is unchanged. `watch.new.sh` sources `watch.sh`, so both lanes change. Fix-loop rules (AGENTS.md §4, §10.3) are unchanged. New cases in `scripts/test-watcher-provider.sh`, no existing assertion changed (#407).
 
 ## 2026-12-08 (watcher image can build Python repos)
 

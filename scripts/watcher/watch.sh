@@ -1685,6 +1685,11 @@ run_grok() {
     # role is foreman, the write-capable role, as for plan and foreman. The
     # sandbox and deny rules are the same for every provider.
     conflict) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
+    # fix (#407): edits files in a target-repo PR checkout, so the adapter comes
+    # from the home-repo clone and the checkout is --workdir, as for review. The
+    # role is builder, the one that writes to a clone (stations/README.md,
+    # "Which roles may write"); the fix prompt still forbids commit and push.
+    fix) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
   esac
   if [[ $provider != grok ]]; then
     adapter="${adapter_root}/adapters/${provider}/run.sh"

@@ -318,6 +318,28 @@ lane=watch
     echo "ok: $lane conflict still calls grok with the same command line, FACTORY_PROVIDER='${p:-unset}'"
   done
 }
+# Fix call site (#407). Cwd is a target-repo PR checkout, so the adapter comes
+# from the home-repo clone, as for review; the role is builder, which may write.
+for lane in watch watch.new; do
+  w=$(run_kind_case "$lane" claudecode fix "cc-fix" no)
+  [[ -s $w/calls/claude.calls ]] || fail "$lane: fix under claudecode did not run the adapter ($(tail -3 "$w/out.log" 2>/dev/null))"
+  [[ ! -e $w/calls/grok.calls ]] || fail "$lane: grok ran for fix under claudecode"
+  grep -Fq 'You are the builder station' "$w/calls/claude.stdin" || fail "$lane: fix did not use the builder role"
+  grep -Fq 'review this' "$w/calls/claude.stdin" || fail "$lane: fix prompt did not reach the provider"
+  [[ $(wc -l < "$w/calls/runtime.log") -eq 1 ]] || fail "$lane: fix did not start the adapter through the container runtime"
+  grep -Fq -- "--volume $w/target:$w/target " "$w/calls/runtime.log" || fail "$lane: fix did not mount the checkout"
+  if grep -Eq -- "--volume $w/target:$w/target:ro" "$w/calls/runtime.log"; then fail "$lane: fix mounted the checkout read-only"; fi
+  echo "ok: $lane fix runs the claudecode adapter as builder, with no grok on PATH"
+  for p in "" grok; do
+    w=$(run_kind_case "$lane" "$p" fix "gfix-${p:-unset}" yes)
+    [[ -s $w/calls/grok.calls ]] || fail "$lane: fix with FACTORY_PROVIDER='${p}' did not call grok"
+    [[ ! -e $w/calls/claude.calls ]] || fail "$lane: claude ran for fix with FACTORY_PROVIDER='${p}'"
+    expect="--prompt-file PROMPT --output-format json --max-turns 25 --always-approve --cwd $w/target --json-schema {\"type\":\"object\",\"required\":[\"verdict\"]}"
+    got=$(sed -E 's#--prompt-file [^ ]+#--prompt-file PROMPT#' "$w/calls/grok.args")
+    [[ $got == "$expect" ]] || fail "$lane: the grok command line for fix changed: [$got]"
+    echo "ok: $lane fix still calls grok with the same command line, FACTORY_PROVIDER='${p:-unset}'"
+  done
+done
 # The GitHub token (#428). grok's container gets GH_TOKEN only for the kinds
 # whose prompts call gh, and only when the App is configured, so the token is
 # the bot's installation token and never the operator's own login.
