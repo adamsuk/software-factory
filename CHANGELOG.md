@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-08 (fix call site on the provider seam)
+
+### Changed
+
+- The watcher's `fix` call site (`run_grok fix`) now goes through the provider seam like triage, review, plan and foreman: with `FACTORY_PROVIDER` set to a non-grok provider it runs `adapters/<provider>/run.sh` with role `builder` (the role that may write to a clone), the adapter taken from the home-repo clone and the PR checkout passed as `--workdir`, with the same sandbox, mounts and deny rules. With it unset or `grok` the grok command line is unchanged. `watch.new.sh` sources `watch.sh`, so both lanes change. Fix-loop rules (AGENTS.md §4, §10.3) are unchanged. New cases in `scripts/test-watcher-provider.sh`, no existing assertion changed (#407).
+
 ## 2026-12-08 (watcher image can build Python repos)
 
 ### Fixed
