@@ -58,7 +58,7 @@ State files live under `$FACTORY_WATCH_ROOT/state/` and are not committed. That 
 
 ## Budget file
 
-The budget file is JSON at `FACTORY_BUDGET_FILE`. The watcher reads `max_build_runs_per_week`, `max_build_runs_per_day`, `max_runs_per_loop`, `max_coderabbit_requests_per_hour`, `max_issues_in_flight`, and `merge_protected_issues`. The older names `max_grok_build_runs_per_week` and `max_grok_build_runs_per_day` still work: they are read only when the new name is absent. Budget contents are not committed.
+The budget file is JSON at `FACTORY_BUDGET_FILE`. The watcher reads `max_build_runs_per_week`, `max_build_runs_per_day`, `max_runs_per_loop`, `max_builds_per_cycle`, `max_coderabbit_requests_per_hour`, `max_issues_in_flight`, and `merge_protected_issues`. The older names `max_grok_build_runs_per_week` and `max_grok_build_runs_per_day` still work: they are read only when the new name is absent. `max_runs_per_loop` caps jobs per cycle on the main lane. `max_builds_per_cycle` (default 1; a non-number counts as 1) caps builds per cycle on the build lane (`LANE=build`) instead; builds stay serial within a cycle, and the day and week caps still apply. Budget contents are not committed.
 
 `max_issues_in_flight` counts open issues labelled `factory:building`, `factory:gate`, `factory:review`, or `factory:merge`, one issue once, summed over `FACTORY_REPOS`. A closed issue, or an open issue with another `factory:*` label, is not counted. When the count reaches the cap, new build claims stop. Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or a missing key means no cap. The number lives only in this budget file and is not committed.
 
