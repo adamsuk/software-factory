@@ -11,6 +11,37 @@ root=${FACTORY_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 export FACTORY_CONTAINER_RUNTIME=docker
 : "${DOCKER_HOST:?DOCKER_HOST must point at the dind sidecar}"
 
+# Start the egress proxy. FACTORY_EGRESS_ALLOW_EXTRA is a space-separated list
+# of extra allowlist entries (EREs, like containers/egress-proxy/allowlist.txt)
+# for this host only, such as a LAN Ollama server (#596). Empty or unset: the
+# proxy runs the image as built. Otherwise the image's allowlist plus the extras
+# is copied into the stopped container before it starts.
+start_proxy() {
+  docker rm -f factory-egress-proxy > /dev/null 2>&1 || true
+  if [[ -z ${FACTORY_EGRESS_ALLOW_EXTRA:-} ]]; then
+    docker run -d --name factory-egress-proxy --restart unless-stopped \
+      --network factory-egress-out localhost/factory-egress-proxy:1 > /dev/null
+  else
+    local list entry
+    list=$(mktemp)
+    cat "$root/containers/egress-proxy/allowlist.txt" > "$list"
+    [[ -z $(tail -c1 "$list") ]] || echo >> "$list"
+    for entry in $FACTORY_EGRESS_ALLOW_EXTRA; do
+      printf '%s\n' "$entry" >> "$list"
+    done
+    chmod 644 "$list" # the proxy runs as an unprivileged user
+    docker create --name factory-egress-proxy --restart unless-stopped \
+      --network factory-egress-out localhost/factory-egress-proxy:1 > /dev/null
+    docker cp "$list" factory-egress-proxy:/etc/tinyproxy/allowlist.txt
+    rm -f "$list"
+    docker start factory-egress-proxy > /dev/null
+  fi
+  docker network connect factory-egress factory-egress-proxy
+}
+
+# Sourced by scripts/test-watcher-compose.sh for the function above only.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
 rm -f /tmp/dind-setup.ready
 
 # The shared volumes are root-owned on first use; the watcher user writes them.
@@ -24,10 +55,7 @@ bash "$root/scripts/build-station-image.sh"
 docker network inspect factory-egress > /dev/null 2>&1 || docker network create --internal factory-egress
 docker network inspect factory-egress-out > /dev/null 2>&1 || docker network create factory-egress-out
 
-docker rm -f factory-egress-proxy > /dev/null 2>&1 || true
-docker run -d --name factory-egress-proxy --restart unless-stopped \
-  --network factory-egress-out localhost/factory-egress-proxy:1 > /dev/null
-docker network connect factory-egress factory-egress-proxy
+start_proxy
 
 echo "dind-setup: ready"
 touch /tmp/dind-setup.ready

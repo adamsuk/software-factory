@@ -65,6 +65,36 @@ adapter probes for `--model` and runs without it rather than failing.
 FACTORY_MODEL=opus ./scripts/station-run.sh --provider claudecode reviewer ctx.md
 ```
 
+## Local models (Ollama)
+
+`FACTORY_PROVIDER=opencode` can run stations against an Ollama server on the
+watcher host's LAN. Three settings, none committed to the repo:
+
+- `OPENCODE_CONFIG_CONTENT`: opencode's inline JSON config. It and
+  `FACTORY_MODEL` are forwarded into the station container by name. With it
+  set, no API key is needed.
+- `FACTORY_MODEL`: `<provider id>/<model>`, e.g. `ollama/qwen3-coder`.
+- `FACTORY_EGRESS_ALLOW_EXTRA`: space-separated EREs appended to the egress
+  proxy's allowlist by `containers/watcher/dind-setup.sh`, e.g.
+  `^192\.168\.1\.50$`. tinyproxy forwards plain HTTP, so a host entry is
+  enough for `http://<lan-ip>:11434`.
+
+```bash
+export FACTORY_MODEL=ollama/qwen3-coder
+export FACTORY_EGRESS_ALLOW_EXTRA='^192\.168\.1\.50$'
+export OPENCODE_CONFIG_CONTENT='{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama (LAN)",
+      "options": { "baseURL": "http://192.168.1.50:11434/v1" },
+      "models": { "qwen3-coder": { "name": "Qwen3 Coder" } }
+    }
+  }
+}'
+```
+
 ## Role coverage
 
 `builder` runs only on grok, because `scripts/run-work-order.sh` invokes the
