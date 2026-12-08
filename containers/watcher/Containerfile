@@ -19,8 +19,20 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     install -y --no-install-recommends ca-certificates \
   && apt-get update \
   && apt-get install -y --no-install-recommends \
-    bash curl git jq openssl python3 python3-yaml docker-cli docker-buildx util-linux \
+    bash curl git jq openssl python3 python3-venv python3-yaml docker-cli docker-buildx util-linux xz-utils \
   && rm -rf /var/lib/apt/lists/*
+
+# ShellCheck, same version and digest as .github/workflows/lint.yml
+# (scripts/test-watcher-image-venv.sh fails when they drift).
+ARG SHELLCHECK_VERSION=0.11.0
+ARG SHELLCHECK_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+RUN curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 60 -o /tmp/shellcheck.tar.gz \
+    "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz" \
+  && echo "${SHELLCHECK_SHA256}  /tmp/shellcheck.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/shellcheck.tar.gz -C /tmp \
+  && install -m 0755 "/tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck \
+  && rm -rf /tmp/shellcheck.tar.gz "/tmp/shellcheck-v${SHELLCHECK_VERSION}" \
+  && shellcheck --version
 
 # gh from the official release, pinned and digest-verified.
 ARG GH_VERSION=2.103.3

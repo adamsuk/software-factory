@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-08 (watcher image can build Python repos)
+
+### Fixed
+
+- The watcher image installed `python3` without `python3-venv`, so `setup_python` (`python3 -m venv`) failed with rc=6 on every Python build. `containers/watcher/Containerfile` now installs `python3-venv`, and ShellCheck 0.11.0 with the same version and SHA256 check as `.github/workflows/lint.yml`. `resolve_with` in `scripts/test-run-work-order.sh` now also unsets `FACTORY_CONTAINER_IMAGE` (unset only, no assertion changed). New `scripts/test-watcher-image-venv.sh` guards both Containerfile changes; CI runs every `scripts/test-*.sh`, so no workflow change (#601).
+
 ## 2026-12-07 (watcher picks up flagged work first)
 
 ### Added
