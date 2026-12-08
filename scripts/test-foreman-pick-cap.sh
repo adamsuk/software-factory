@@ -75,7 +75,9 @@ echo "ok: cap counts unique (Target repo, issue_repo, issue) triples"
 
 # The watcher's run caps are provider-neutral (#389). Run the jq expressions
 # the watcher uses against budgets with the new, old and both names.
-for w in watch.sh watch.new.sh; do
+# One script, two lanes (#520): watch.new.sh is a wrapper.
+# shellcheck disable=SC2043
+for w in watch.sh; do
   src="$here/watcher/$w"
   for span in week day; do
     expr=$(grep -E "^  (WEEK|DAY)_CAP=" "$src" | grep "_per_${span}" | sed -E "s/.*jq -r '([^']+)'.*/\1/")

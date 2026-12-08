@@ -135,7 +135,7 @@ expect_ok "$tname" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/watch"
 
-# Builds stay on, so the build foreman still needs a grok credential.
+# Builds stay on; the build foreman follows FACTORY_PROVIDER (#405).
 tname=prepared-claudecode
 expect_ok "$tname" \
   GH_AUTH_RC=0 \
@@ -338,21 +338,54 @@ expect_missing "$tname" "FACTORY_WATCH_ROOT/state" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/file-root"
 
+# #405 (maintainer-approved change to this existing case): the build foreman
+# follows FACTORY_PROVIDER, so claudecode with builds on needs no Grok credential.
+# The case keeps its name so history stays searchable.
 tname=unprepared-claudecode-needs-grok
-expect_missing "$tname" "XAI_API_KEY or FACTORY_GROK_AUTH_FILE" \
+expect_ok "$tname" \
   GH_AUTH_RC=0 \
   FACTORY_PROVIDER=claudecode \
   CLAUDE_CODE_OAUTH_TOKEN="$secret" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/watch"
 
+# #405 (maintainer-approved change to this existing case): the build foreman
+# follows FACTORY_PROVIDER, so opencode with builds on needs no Grok credential.
+# The case keeps its name so history stays searchable.
 tname=unprepared-opencode-needs-grok
-expect_missing "$tname" "XAI_API_KEY or FACTORY_GROK_AUTH_FILE" \
+expect_ok "$tname" \
   GH_AUTH_RC=0 \
   FACTORY_PROVIDER=opencode \
   ANTHROPIC_API_KEY="$secret" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/watch"
+
+tname=unprepared-grok-builds-on-needs-grok
+expect_missing "$tname" "XAI_API_KEY or FACTORY_GROK_AUTH_FILE" \
+  GH_AUTH_RC=0 \
+  FACTORY_PROVIDER=grok \
+  FACTORY_WATCHER_BUILDS=on \
+  FACTORY_CONTAINER_IMAGE="$image" \
+  FACTORY_WATCH_ROOT="$work/watch"
+
+tname=unprepared-unset-provider-builds-on-needs-grok
+expect_missing "$tname" "XAI_API_KEY or FACTORY_GROK_AUTH_FILE" \
+  GH_AUTH_RC=0 \
+  FACTORY_WATCHER_BUILDS=on \
+  FACTORY_CONTAINER_IMAGE="$image" \
+  FACTORY_WATCH_ROOT="$work/watch"
+
+tname=unprepared-claudecode-builds-on-needs-own-credential
+expect_missing "$tname" CLAUDE_CODE_OAUTH_TOKEN \
+  GH_AUTH_RC=0 \
+  FACTORY_PROVIDER=claudecode \
+  FACTORY_WATCHER_BUILDS=on \
+  XAI_API_KEY="$secret" \
+  FACTORY_CONTAINER_IMAGE="$image" \
+  FACTORY_WATCH_ROOT="$work/watch"
+if printf '%s\n' "$pf_out" | grep -F -q -e grok -e XAI_API_KEY; then
+  fail "claudecode with builds on was asked for grok"
+fi
 
 tname=unprepared-grok-builds-off
 expect_missing "$tname" "XAI_API_KEY or FACTORY_GROK_AUTH_FILE" \
@@ -395,6 +428,20 @@ expect_ok "$tname" \
   XAI_API_KEY="$secret" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/mode-0700"
+
+# FACTORY_WATCH_HOURS (#587): valid values pass, invalid ones name the variable.
+for v in 08-22 7-24 00-24; do
+  expect_ok "watch-hours-ok-$v" \
+    GH_AUTH_RC=0 FACTORY_PROVIDER=grok XAI_API_KEY="$secret" \
+    FACTORY_CONTAINER_IMAGE="$image" FACTORY_WATCH_ROOT="$work/mode-0700" \
+    FACTORY_WATCH_HOURS="$v"
+done
+for v in 22-08 8-22x 00-25 08-08 abc 8; do
+  expect_missing "watch-hours-bad-$v" FACTORY_WATCH_HOURS \
+    GH_AUTH_RC=0 FACTORY_PROVIDER=grok XAI_API_KEY="$secret" \
+    FACTORY_CONTAINER_IMAGE="$image" FACTORY_WATCH_ROOT="$work/mode-0700" \
+    FACTORY_WATCH_HOURS="$v"
+done
 
 printf 'test-watcher-preflight: all passed\n'
 exit 0

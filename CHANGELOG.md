@@ -14,6 +14,109 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Clearing a guard-only independent-review rewrite restores the model's verdict and the model's own fix list. A model FIX stays FIX when that list is empty (#451).
 - The watcher (`scripts/watcher/watch.sh`, `watch.new.sh`) no longer keeps an independent-review PASS while the current head has an unresolved, not-outdated CodeRabbit review thread, an unresolved CodeRabbit comment, or a CodeRabbit review in COMMENTED or CHANGES_REQUESTED. A model PASS that only files the finding under dismissed is rewritten to FIX when the finding is a small in-scope change, and to ESCALATE when a person must act. The posted comment lists each outstanding finding as addressed, dismissed with a reason, or escalated. Outdated threads, and threads only on earlier commits, do not by themselves change PASS, and the outdated-review dismiss path still runs after a valid PASS. `agents/roles/reviewer.md` states the rule. New `scripts/test-ir-open-coderabbit.sh` (#451).
 - The same gate counts every reviewer, not only CodeRabbit: an unresolved, not-outdated review thread, an unresolved review comment, or a COMMENTED or CHANGES_REQUESTED review on the current head blocks PASS whoever left it. After the disposition (addressed, dismissed with a reason, or escalated), the watcher replies on that unresolved thread and does not post a second identical reply. Outdated threads, earlier commits, resolved threads, and APPROVED reviews still do not rewrite PASS (#451).
+## 2026-12-08 (fix call site on the provider seam)
+
+### Changed
+
+- The watcher's `fix` call site (`run_grok fix`) now goes through the provider seam like triage, review, plan and foreman: with `FACTORY_PROVIDER` set to a non-grok provider it runs `adapters/<provider>/run.sh` with role `builder` (the role that may write to a clone), the adapter taken from the home-repo clone and the PR checkout passed as `--workdir`, with the same sandbox, mounts and deny rules. With it unset or `grok` the grok command line is unchanged. `watch.new.sh` sources `watch.sh`, so both lanes change. Fix-loop rules (AGENTS.md §4, §10.3) are unchanged. New cases in `scripts/test-watcher-provider.sh`, no existing assertion changed (#407).
+
+## 2026-12-08 (watcher image can build Python repos)
+
+### Fixed
+
+- The watcher image installed `python3` without `python3-venv`, so `setup_python` (`python3 -m venv`) failed with rc=6 on every Python build. `containers/watcher/Containerfile` now installs `python3-venv`, and ShellCheck 0.11.0 with the same version and SHA256 check as `.github/workflows/lint.yml`. `resolve_with` in `scripts/test-run-work-order.sh` now also unsets `FACTORY_CONTAINER_IMAGE` (unset only, no assertion changed). New `scripts/test-watcher-image-venv.sh` guards both Containerfile changes; CI runs every `scripts/test-*.sh`, so no workflow change (#601).
+
+## 2026-12-07 (watcher picks up flagged work first)
+
+### Added
+
+- The watcher orders the triage queue and the `factory:ready` build pickup by one ranking: `priority: next`, then `priority: P0` to `P3`, unprioritised last, then oldest `createdAt`, repo and number. `scripts/factory-flagged.sh` uses the same ranking. The labels only reorder; eligibility, focus, budgets and in-flight caps are unchanged, and `priority: next` never makes an issue eligible. `status.md` shows a `flagged N` count. New `scripts/test-watch-priority.sh` (CI runs every `scripts/test-*.sh`, so no CI config change); new case in `scripts/test-factory-flagged.sh`, no existing assertion changed (#598).
+
+## 2026-12-07 (triage station gets the bot's GitHub token)
+
+### Fixed
+
+- The watcher's triage runs could not post their comment or set labels, because `run_grok` cleared `GH_TOKEN` for the `triage` kind while its prompt tells the agent to use `gh`; issues stayed at `factory:triage` and each retry spent a budget run. The decision is now one function, `run_grok_gets_gh_token`: `triage`, `foreman`, `plan` and `dependabot-triage` (the kinds whose prompts call `gh`) get `GH_TOKEN` only when `FACTORY_GH_APP_ID` is set and the token is a `ghs_` installation token (#210), for every provider. `dependabot-triage` was grok-only before, though its prompt runs `gh pr checks` whichever provider runs it. `review`, `fix` and `conflict` still never get it. New `scripts/test-watch-gh-token.sh`, which also checks every prompt that calls `gh` against the forwarded set; existing tests: none changed (#599).
+
+## 2026-12-05 (watcher reads plain-text adapter replies)
+
+### Fixed
+
+- With `FACTORY_PROVIDER=claudecode` the watcher's parsers could not read the adapter's plain-text reply, so every independent review escalated as "not parseable" and Dependabot triage re-ran every cycle. `run_grok` now wraps a non-JSON adapter reply as `{"result": "<reply>"}` (`wrap_plain_reply`); a JSON object, and the whole `grok` path, is left unchanged. New `scripts/test-watcher-plain-reply.sh`; existing tests: none changed (#589).
+
+## 2026-12-05 (compose watcher can git push)
+
+### Fixed
+
+- The watcher entrypoint (`containers/watcher/entrypoint.sh`) now gives git a credential helper for `https://github.com` that runs `gh auth git-credential`, through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, so builds and `watch.sh` pushes authenticate with the bot's `GH_TOKEN` in both lanes. Before this every push in the compose watcher failed with "could not read Username". Entries the operator already set in `GIT_CONFIG_*` are kept; nothing is written to disk. New cases in `scripts/test-watcher-compose.sh`; existing tests: added cases only, no assertion changed (#591).
+
+## 2026-12-04 (watcher working hours from an env var)
+
+### Added
+
+- `FACTORY_WATCH_HOURS` (`HH-HH`, Europe/London, start inclusive, end exclusive, `24` allowed as the end) sets the watcher's working-hours window for both lanes, `board-sync.sh` and `autopush.sh`, through shared helpers in `scripts/watcher/factory-env.sh`. Unset or empty keeps `07-24`. An invalid value fails `scripts/watcher-preflight.sh` (the compose entrypoint exits 66) and fails closed in the watcher. Log, status and header text show the configured window instead of the hard-coded one. New `scripts/test-watcher-hours.sh` and preflight cases; existing tests: added cases only, no assertion changed (#587).
+
+## 2026-12-04 (appended tests are not a protected-path hit)
+
+### Fixed
+
+- `scripts/run-work-order.sh` no longer stops with exit 4 when a build only adds lines to an existing test file. A modified test file is a hit only if its diff deletes or changes a line, or an added line skips or focuses tests (`.only(`, `.skip(`, `xit(`, `xdescribe(`, `test.todo(`, `skip:`, `@pytest.mark.skip`, `@unittest.skip`, `t.Skip(` and similar). Deleted and renamed test files and every `protected-paths.sh` path stay hits. New cases in `scripts/test-run-work-order.sh`; existing tests: added cases only, no assertion changed (#583).
+
+## 2026-12-04 (compose watcher builds can commit)
+
+### Fixed
+
+- The watcher entrypoint (`containers/watcher/entrypoint.sh`) exports a git identity, `factory-watch` / `factory-watch@users.noreply.github.com`, for both lanes, so a build can commit in any clone; an identity the operator already set in the environment is kept. `scripts/run-work-order.sh` now checks the identity in the work-order clone, before the builder runs, and exits 2 with the same message when it is missing, instead of failing after a full build. New cases in `scripts/test-watcher-compose.sh` and `scripts/test-run-work-order.sh`; existing tests: added cases only, no assertion changed (#581).
+
+## 2026-12-04 (builder CLI lives in the image)
+
+### Fixed
+
+- `scripts/run-work-order.sh` no longer requires the provider CLI (`claude`, `opencode` or `grok`) on the calling host's `PATH` when `FACTORY_CONTAINER_IMAGE` is set: the builder runs the image's own CLI, and the compose watcher image carries none, so every build there exited 2 with `claude not found`. With no image set the run still exits 2 naming the CLI. New cases in `scripts/test-run-work-order-llm.sh`; existing tests: added cases only, no assertion changed (#579).
+
+## 2026-12-04 (build foreman follows the provider)
+
+### Changed
+
+- The watcher's `foreman` (build) call site now goes through the provider seam like triage, review and plan: with `FACTORY_PROVIDER` set to `claudecode` or `opencode` it runs that adapter as the foreman role in the station container, with the orders directory mounted read-write and the same sandbox for every provider; unset or `grok` keeps the same grok command line. `scripts/watcher-preflight.sh` checks the Grok CLI and credential only for grok (or unset), and the build-step budget log and dry-run wording name the provider. The two runbooks no longer say the build foreman always runs through Grok. Tests: new foreman cases in `scripts/test-watcher-provider.sh` and `scripts/test-watcher-preflight.sh`; the maintainer-approved flip of `unprepared-claudecode-needs-grok` and `unprepared-opencode-needs-grok` (issue #405, 2026-12-04), no other existing assertion changed (#405).
+
+## 2026-12-04 (compose watcher)
+
+### Added
+
+- `containers/watcher/`: one Docker Compose project that runs both watcher lanes (`watcher-main`, `watcher-build`) from one image, with a Docker-in-Docker sidecar for station containers, the egress proxy on an internal network, named state volumes, and a bot-only entrypoint that exits non-zero without a `ghs_` installation token or a passing `scripts/watcher-preflight.sh`. `scripts/test-watcher-compose.sh` tests it; `docs/runbooks/compose-watcher.md` is the runbook (#569).
+
+## 2026-12-04 (claude back-end prompt in the container)
+
+### Fixed
+
+- `scripts/run-work-order.sh` with `FACTORY_PROVIDER=claudecode` failed inside the builder container: the prompt file, a sibling of the clone, was not mounted, and the host-resolved `claude` path is not in the station image. The prompt is now mounted read-only at its own path (still outside the clone, so never committed), and the container runs the image's own `claude` by name; the host `command -v` check stays for early failure. New case `claude-container-prompt-mounted` in `scripts/test-run-work-order-llm.sh` uses a fake container runtime. Existing tests: added a case only, no assertion changed (#506).
+
+## 2026-12-04 (one watcher script)
+
+### Changed
+
+- `scripts/watcher/watch.new.sh` is now a 6-line wrapper that runs `scripts/watcher/watch.sh` with `LANE=build`, replacing a 6,000-line copy that differed in two places. The main lane in `watch.sh` now skips `step_build` while `watch-build.lock` is held (the one behaviour the copy had); the CodeRabbit resume path keeps the `watch.sh` order (skip a head CodeRabbit already reviewed before the pause check). The runbook, watcher README and `swap-early.sh` say so (#520).
+
+## 2026-12-04 (risk-tier review fixes)
+
+### Fixed
+
+- The `scripts/pr-status.sh` pulls-files fallback now treats a 3000-file list as `tier=high`, matching GitHub's pagination cap, and counts file records before expanding rename names. A smaller complete list is still classified normally. TSV escapes from the compare and pulls `@tsv` filters are decoded before a path is classified, so a tab in a filename cannot hide an auth or secret name. `scripts/risk-tier.sh` matches secret and auth names against a lowercase copy of the path, so `docs/SECRETS.md` is `high`; `metrics/author-notes.md` stays `low`. New cases in `scripts/test-risk-tier.sh` and `scripts/test-pr-status.sh` cover the 3000-file cap, uppercase secret names, and `@tsv` output from both the compare and pulls filters. Existing tests: added cases only, no assertion changed (#558).
+
+## 2026-12-03 (path-based pull request risk tier)
+
+### Added
+
+- `scripts/risk-tier.sh` reads NUL-delimited changed paths and prints `low`, `medium` or `high`. The highest path wins. `high` is anything `scripts/protected-paths.sh` prints, plus `scripts/watcher/`, `containers/`, `adapters/`, and paths that name secrets or auth handling. `low` is only paths under `metrics/`, `audits/`, `postmortems/` or `docs/`, or `CHANGELOG.md`, and only when nothing under `.github/` or `agents/` changed. Anything else, including an empty path list, is `medium`. The tier is advisory ordering only: it never merges, never labels `factory:merge` and never skips review. It is computed from the factory's own checkout of the default branch, not from files in the pull request. `scripts/pr-status.sh` adds `tier=<low|medium|high>` on each pull request line, from that pull request's changed files (both names, for a rename). `agents.merge` is unchanged. New `scripts/test-risk-tier.sh` and new cases in `scripts/test-pr-status.sh` (#558).
+
+## 2026-12-03 (review-wait tail)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` adds the review-wait tail beside the median. `time to first human review p75 hours` is the nearest-rank 75th percentile of the same sample (rank `ceil(0.75 × n)`, counting from 1). With 1 pull request that is the only value. With 2 pull requests that is the slower of the two. An empty sample prints `n/a`. Hours use the same half-up rounding to one decimal place as the median. `time to first human review over 24h` counts sample waits strictly over 24 hours. A wait of exactly 24 hours is not counted, and omitted pull requests are not in the count. The comparison uses the unrounded duration.
+- `scripts/pr-status.sh` prints `waiting=<hours>` for an open, non-draft pull request whose checks are green and that has no human review or issue comment yet. The verdict is `waiting-human` when that unrounded wait is over the threshold. The threshold is 24 hours, or `FACTORY_REVIEW_WAIT_HOURS` when that is set. The clock is the current UTC time, or `FACTORY_REVIEW_WAIT_NOW` when that is set. Drafts and pull requests whose checks are not green are not flagged. Bot-only activity (CodeRabbit, github-actions, dependabot, software-factory-line, and the same other bot marks) is still waiting. The check lives in its own function.
+- Bot classification is one module, `scripts/author_is_bot.py`, imported by both scripts, so the two cannot keep different lists. The metrics workflow is unchanged: it already prints the script's stdout, so the new rows appear in the weekly snapshot without a workflow edit (#557).
 
 ## 2026-12-03 (ready gate reads both verdict forms)
 

@@ -29,7 +29,7 @@
 # LANE (default main) chooses the process. LANE=build is a second watcher:
 # lock file watch-build.lock, log file watch-build.log, and a [build] prefix
 # on each log line. It does not write status.md. Each cycle keeps the 180s
-# sleep and the 08:00-22:00 Europe/London window, and runs only collect_issues
+# sleep and the Europe/London working-hours window (FACTORY_WATCH_HOURS, default 07-24), and runs only collect_issues
 # and step_build. It still honours PAUSE and re-reads DAY_CAP and WEEK_CAP
 # from the budget file and the ledger. Its LOOP_CAP is 1 build per cycle.
 # LANE=main skips step_build while watch-build.lock is held (flock -n) and
@@ -303,6 +303,7 @@ WEEK_START=""
 TODAY_UTC=""
 READY_COUNT=0
 TRIAGE_COUNT=0
+FLAGGED_COUNT=0
 WINDOW_OPEN=0
 CYCLE_DIR=""
 ISSUE_CACHE=""
@@ -411,10 +412,7 @@ repo_name() {
 }
 
 in_hours() {
-  local hour
-  hour=$(TZ=Europe/London date +%H)
-  hour=$((10#$hour))
-  (( hour >= 7 && hour < 24 ))
+  factory_in_hours
 }
 
 refresh_clock() {
@@ -1671,6 +1669,41 @@ write_untrusted_block() {
   } >> "$dest"
 }
 
+# The adapter prints plain text, but every parser reads the output file as a JSON
+# envelope (.text // .result). Wrap a plain-text reply as {"result": "<reply>"};
+# a file that is already a JSON object (the grok envelope) is left unchanged (#589).
+wrap_plain_reply() {
+  local f=$1 tmp
+  [[ -s $f ]] || return 0
+  if jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  tmp="${f}.wrap"
+  if jq -Rs '{result: .}' "$f" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$f"
+  else
+    rm -f "$tmp"
+  fi
+}
+
+# Whether run_grok forwards GH_TOKEN to a run of this kind. The four kinds
+# whose prompts tell the agent to call gh get it: triage posts its comment and
+# sets labels (#599), foreman reads factory.yml, dependabot-triage reads checks,
+# plan files child issues. Every provider gets it the same way (#404, #599).
+# Only when the App is configured, so it is the bot's one-hour installation
+# token and never an operator's own login, and only an installation token
+# (ghs_) (#210): a GH_TOKEN the host exported itself is a person's token even
+# when the App is configured. Every other kind runs with GH_TOKEN cleared.
+# scripts/test-watch-gh-token.sh checks this set against the prompts.
+run_grok_gets_gh_token() {
+  case $1 in
+    triage|foreman|plan|dependabot-triage)
+      [[ -n ${FACTORY_GH_APP_ID:-} && ${GH_TOKEN:-} == ghs_* ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 run_grok() {
   local kind=$1 repo=$2 ref=$3 turns=$4 cwd=$5 prompt=$6 schema=${7:-}
   if (( turns > 40 )); then
@@ -1703,10 +1736,20 @@ run_grok() {
     # adapter is in cwd. The role is foreman, the planning station that writes
     # (stations/README.md, "Which roles may write"); intake is read-only.
     plan) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
+    # foreman (#405): the build foreman writes a work order from a fresh
+    # home-repo clone, so, like plan, the adapter is in cwd and the role is
+    # foreman. The orders directory is mounted read-write below, for every
+    # provider, and the sandbox and deny rules are the same for all of them.
+    foreman) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
+    # fix (#407): edits files in a target-repo PR checkout, so the adapter comes
+    # from the home-repo clone and the checkout is --workdir, as for review. The
+    # role is builder, the one that writes to a clone (stations/README.md,
+    # "Which roles may write"); the fix prompt still forbids commit and push.
+    fix) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
   esac
   if [[ $provider != grok ]]; then
     adapter="${adapter_root}/adapters/${provider}/run.sh"
-    if [[ ! -f $adapter && $kind != triage && $kind != plan ]]; then
+    if [[ ! -f $adapter && $kind != triage && $kind != plan && $kind != foreman ]]; then
       adapter_root=$(ensure_work_clone "$HOME_REPO" 2>/dev/null) || adapter_root=""
       adapter="${adapter_root}/adapters/${provider}/run.sh"
     fi
@@ -1726,21 +1769,7 @@ run_grok() {
   prompt_file=$(mktemp "${STATE}/grok-prompt.XXXXXX" 2>/dev/null || mktemp "${TMPDIR:-/tmp}/grok-prompt.XXXXXX") || return 1
   cp "$prompt" "$prompt_file" || { rm -f "$prompt_file"; return 1; }
   local grok_gh_token=0
-  # The three kinds whose prompts tell grok to call gh get GH_TOKEN, and only
-  # when the App is configured, so it is the bot's one-hour installation token
-  # and never an operator's own login. Every other kind runs with it cleared.
-  # Only an installation token (ghs_) is ever forwarded (#210): a GH_TOKEN the
-  # host exported itself is a person's token even when the App is configured.
-  # The plan prompt files issues with gh whichever provider runs it (#404), so
-  # plan gets the token for every provider; the other two stay grok-only.
-  case $kind in
-    foreman|dependabot-triage)
-      [[ $provider != grok || -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
-      ;;
-    plan)
-      [[ -z ${FACTORY_GH_APP_ID:-} || ${GH_TOKEN:-} != ghs_* ]] || grok_gh_token=1
-      ;;
-  esac
+  ! run_grok_gets_gh_token "$kind" || grok_gh_token=1
   if [[ $provider == grok && ${FACTORY_GROK_ON_HOST:-} == host-is-a-disposable-sandbox ]]; then
     # The one way to start grok outside the station container (#440): for a
     # watcher host that is itself a disposable sandbox with its own egress
@@ -1792,10 +1821,11 @@ run_grok() {
     # credential come from the image and XAI_API_KEY, or from FACTORY_GROK_BIN
     # and FACTORY_GROK_AUTH_FILE (scripts/container-env.sh).
     #
-    # GitHub token: none, except for the three kinds whose prompts tell grok
-    # to call gh (foreman reads factory.yml, dependabot-triage reads checks,
-    # plan files child issues). In the container there is no host gh login to
-    # fall back on, so those three get GH_TOKEN, by name, and only when the
+    # GitHub token: none, except for the four kinds whose prompts tell grok
+    # to call gh (run_grok_gets_gh_token: triage posts and labels, foreman
+    # reads factory.yml, dependabot-triage reads checks, plan files child
+    # issues). In the container there is no host gh login to fall back on,
+    # so those four get GH_TOKEN, by name, and only when the
     # App is configured: then it is the bot's one-hour installation token
     # (apply_factory_gh_app_token). Without the App, GH_TOKEN could be the
     # operator's own login, and that is never handed to a model. The App key
@@ -1853,7 +1883,8 @@ run_grok() {
     # station container, never on this host (#418, #424): only the checkout
     # (rw), the home-repo clone that holds the adapter (ro) and the prompt (ro)
     # are mounted, and only the provider's own credential is forwarded. No
-    # GitHub token: this watcher does the GitHub writes itself. On a host with
+    # GitHub token, except for the kinds in run_grok_gets_gh_token, whose
+    # prompts tell the agent to call gh (#599). On a host with
     # no image, restricted network or credential the run exits 9 and starts nothing.
     local in_container="${adapter_root}/scripts/station-container.sh"
     if [[ ! -f $in_container ]]; then
@@ -1863,6 +1894,10 @@ run_grok() {
     fi
     local -a gh_fwd=()
     (( ! grok_gh_token )) || gh_fwd=(--forward GH_TOKEN)
+    if [[ $kind == foreman ]]; then
+      mkdir -p "$ORDERS"
+      gh_fwd+=(--rw "$ORDERS")
+    fi
     grok_cmd=(bash "$in_container" --provider "$provider" --workdir "$cwd" --forward FACTORY_MODEL ${gh_fwd[@]+"${gh_fwd[@]}"}
       --ro "$adapter_root" --ro "$prompt_file" --
       bash "$adapter" --role "$role" --prompt "$prompt_file" --workdir "$cwd" --repo "$repo" --issue "$ref")
@@ -1879,6 +1914,7 @@ run_grok() {
   apply_factory_gh_app_token
   rm -f "$prompt_file"
   [[ -z ${tools:-} ]] || rm -rf -- "$tools"
+  [[ $provider == grok ]] || wrap_plain_reply "$out"
   cost=$(jq -r '.total_cost_usd // .cost_usd // empty' "$out" 2>/dev/null || true)
   stop=$(jq -r '.stopReason // empty' "$out" 2>/dev/null || true)
   result="exit-${rc}"
@@ -1983,6 +2019,8 @@ collect_issues() {
       log "issue list failed for ${repo}"
     fi
   done
+  FLAGGED_COUNT=$(jq -s '[.[] | select(any(.labels[]?; .name == "priority: next"))] | length' "$ISSUE_CACHE" 2>/dev/null || echo 0)
+  [[ $FLAGGED_COUNT =~ ^[0-9]+$ ]] || FLAGGED_COUNT=0
   READY_COUNT=$(jq -s '[.[] | select(any(.labels[]?; .name == "factory:ready"))] | length' "$ISSUE_CACHE" 2>/dev/null || echo 0)
   TRIAGE_COUNT=$(jq -s '[.[] | select(any(.labels[]?; .name == "factory:triage"))] | length' "$ISSUE_CACHE" 2>/dev/null || echo 0)
   [[ $READY_COUNT =~ ^[0-9]+$ ]] || READY_COUNT=0
@@ -2043,10 +2081,24 @@ one_target_repo() {
   target_repo_lines "$body" | awk 'NF { print; exit }'
 }
 
+# One ranking for every issue-pickup queue: priority: next first, then P0..P3 (unprioritised last),
+# then oldest createdAt, repo, number. Labels only reorder; they never grant
+# eligibility. Kept identical to scripts/factory-flagged.sh (test-watch-priority.sh).
+# shellcheck disable=SC2016
+PRIORITY_JQ_DEF='def prank:
+    [ .labels[]?.name ] as $n
+    | [ (if ($n | index("priority: next")) then 0 else 1 end),
+        (if   ($n | index("priority: P0")) then 0
+         elif ($n | index("priority: P1")) then 1
+         elif ($n | index("priority: P2")) then 2
+         elif ($n | index("priority: P3")) then 3
+         else 4 end) ];
+  def pkey: [ prank, (.createdAt // ""), (.repo // ""), .number ];'
+
 issue_rows_with_label() {
   local label=$1
-  jq -s -c --arg l "$label" '
-    [ .[] | select(any(.labels[]?; .name == $l)) ] | sort_by(.createdAt) | .[]
+  jq -s -c --arg l "$label" "$PRIORITY_JQ_DEF"'
+    [ .[] | select(any(.labels[]?; .name == $l)) ] | sort_by(pkey) | .[]
   ' "$ISSUE_CACHE"
 }
 
@@ -5561,12 +5613,12 @@ step_build() {
       continue
     fi
     if ! grok_job_available 2 "$repo" "$num"; then
-      log "defer build ${repo}#${num} (needs 2 grok runs: foreman + wrapper)"
+      log "defer build ${repo}#${num} (needs 2 ${FACTORY_PROVIDER:-grok} runs: foreman + wrapper)"
       grok_stop_step && return 0
       continue
     fi
     if (( DRY )); then
-      note "DRY-RUN would build ${repo}#${num} target ${target}: label factory:building, clone software-factory main, grok a work order to ${ORDERS}/${slug}-${num}.md from agents/roles/foreman.md, run scripts/run-work-order.sh --push, open a PR if needed, comment @coderabbitai review, label factory:review"
+      note "DRY-RUN would build ${repo}#${num} target ${target}: label factory:building, clone software-factory main, run ${FACTORY_PROVIDER:-grok} to write a work order to ${ORDERS}/${slug}-${num}.md from agents/roles/foreman.md, run scripts/run-work-order.sh --push, open a PR if needed, comment @coderabbitai review, label factory:review"
       mark_grok_job "$repo" "$num" 2
       continue
     fi
@@ -5705,10 +5757,10 @@ step_build() {
       note "build done ${repo}#${num} -> ${wo_repo}#${pr_num:-?} factory:review"
       continue
     else
-      log "foreman grok did not produce a work order for ${repo}#${num}"
+      log "foreman run did not produce a work order for ${repo}#${num}"
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
-        "${repo}#${num} foreman grok did not write ${order}." || true
+        "${repo}#${num} foreman run did not write ${order}." || true
       # A grok start already took the slot. If grok never started, stop so
       # one missing CLI does not block every ready issue.
       if [[ -n ${GROK_TARGETS["${repo}#${num}"]:-} ]]; then
@@ -5884,11 +5936,11 @@ parse_dependabot_output() {
       | select(ok($v))
       | $v, reasons($o);
     (obj_of(.structured_output // .structuredOutput // null)) as $s
-    | (obj_of(.text // null)) as $t
+    | (obj_of(.text // .result // null)) as $t
     | if ($s | type) == "object" and ok(verdict_of($s)) then emit($s)
       elif ($t | type) == "object" and ok(verdict_of($t)) then emit($t)
       else
-        ((.text // "")
+        ((.text // .result // "")
           | split("\n")
           | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
           | map(select(test("^VERDICT: (SAFE|NEEDS-FIX|CLOSE)$")))
@@ -6488,7 +6540,7 @@ step_triage() {
         return 0
       fi
     fi
-  done < <(jq -s -c '[ .[] | select(any(.labels[]?; .name == "factory:triage")) ] | sort_by(.createdAt) | .[]' "$ISSUE_CACHE")
+  done < <(jq -s -c "$PRIORITY_JQ_DEF"'[ .[] | select(any(.labels[]?; .name == "factory:triage")) ] | sort_by(pkey) | .[]' "$ISSUE_CACHE")
   if (( ! saw )); then
     log "triage: no factory:triage issue"
   fi
@@ -6595,10 +6647,12 @@ step_plan() {
 
 write_status() {
   refresh_counts
-  local tmp pause="no" mode="live" window="inside 08:00-22:00 Europe/London"
+  local tmp pause="no" mode="live" window label
+  label=$(factory_watch_label)
+  window="inside ${label} Europe/London"
   [[ -e $PAUSE ]] && pause="yes"
   (( DRY )) && mode="dry-run"
-  (( WINDOW_OPEN )) || window="outside 07:00-24:00 Europe/London (no merges, comments, or grok)"
+  (( WINDOW_OPEN )) || window="outside ${label} Europe/London (no merges, comments, or grok)"
   tmp=$(mktemp "${ROOT}/status.md.XXXXXX")
   {
     printf '%s\n\n' '# Factory watch'
@@ -6610,7 +6664,7 @@ write_status() {
     printf '%s\n' "- Last action: ${LAST_ACTION}"
     printf '%s\n' "- Grok runs today (UTC): ${RUNS_TODAY} / ${DAY_CAP}"
     printf '%s\n' "- Grok runs this ISO week (Monday ${WEEK_START} UTC): ${RUNS_WEEK} / ${WEEK_CAP}"
-    printf '%s\n' "- Queue: factory:ready ${READY_COUNT}, factory:triage ${TRIAGE_COUNT}"
+    printf '%s\n' "- Queue: factory:ready ${READY_COUNT}, factory:triage ${TRIAGE_COUNT}, flagged ${FLAGGED_COUNT}"
     printf '\n%s\n\n' '## This cycle'
     if ((${#ACTIONS[@]} == 0)); then
       printf '%s\n' "- (none)"
@@ -6657,7 +6711,7 @@ step_status_only() {
 }
 
 write_heartbeat() {
-  # Every cycle, including dry-run and outside 07:00-24:00 Europe/London.
+  # Every cycle, including dry-run and outside the working-hours window.
   local ts
   ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if printf '%s\n' "$ts" > "$HEARTBEAT"; then
@@ -6843,9 +6897,9 @@ cycle() {
   else
     WINDOW_OPEN=0
     if [[ $LANE == build ]]; then
-      log "outside 07:00-24:00 Europe/London; build lane idle"
+      log "outside $(factory_watch_label) Europe/London; build lane idle"
     else
-      note "outside 07:00-24:00 Europe/London; status only"
+      note "outside $(factory_watch_label) Europe/London; status only"
     fi
   fi
   if [[ $LANE == build ]]; then
@@ -6865,8 +6919,13 @@ cycle() {
       step_conflict_fallback || log "conflict fallback step error"
       step_independent_review || log "independent review step error"
       step_fix_fallback || log "fix fallback step error"
-      # Main lane also builds (maintainer 26 Oct: pace). build-claim.lock plus the label re-read stop duplicates.
-      step_build || log "build step error"
+      # Main lane also builds (maintainer 26 Oct: pace) unless the build lane is
+      # alive. build-claim.lock plus the label re-read stop duplicates.
+      if build_lane_alive; then
+        log "skip step_build: build lane holds ${ROOT}/watch-build.lock"
+      else
+        step_build || log "build step error"
+      fi
       step_dependabot_triage || log "dependabot triage step error"
       step_triage || log "triage step error"
       step_plan || log "plan step error"

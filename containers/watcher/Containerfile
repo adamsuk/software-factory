@@ -1,0 +1,61 @@
+# Watcher image: what scripts/watcher/watch.sh needs to run as a compose
+# service (#569). The tools the watcher and its scripts call, the docker CLI
+# for the Docker-in-Docker sidecar, and a copy of the factory's own scripts.
+# Build context is the repository root (containers/watcher/compose.yaml).
+#
+# Pins match scripts/build-station-image.sh and scripts/test-watcher-compose.sh
+# fails when they drift: node:22-trixie-slim by digest, gh by version and
+# linux_amd64 digest. The gh download is amd64 only, so this image is amd64
+# only (the station image has the same limit).
+ARG BASE_IMAGE=docker.io/library/node@sha256:33d41cc7365593a3622f3f1ce1c6af788de32c0709016ec15685de7aaa681d97
+FROM ${BASE_IMAGE}
+
+# apt over HTTPS, as in containers/station/Containerfile: the first fetch,
+# ca-certificates itself, cannot verify the server, but every package is still
+# checked against Debian's signing keys.
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+  && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
+  && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
+    install -y --no-install-recommends ca-certificates \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bash curl git jq openssl python3 python3-venv python3-yaml docker-cli docker-buildx util-linux xz-utils \
+  && rm -rf /var/lib/apt/lists/*
+
+# ShellCheck, same version and digest as .github/workflows/lint.yml
+# (scripts/test-watcher-image-venv.sh fails when they drift).
+ARG SHELLCHECK_VERSION=0.11.0
+ARG SHELLCHECK_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+RUN curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 60 -o /tmp/shellcheck.tar.gz \
+    "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz" \
+  && echo "${SHELLCHECK_SHA256}  /tmp/shellcheck.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/shellcheck.tar.gz -C /tmp \
+  && install -m 0755 "/tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck \
+  && rm -rf /tmp/shellcheck.tar.gz "/tmp/shellcheck-v${SHELLCHECK_VERSION}" \
+  && shellcheck --version
+
+# gh from the official release, pinned and digest-verified.
+ARG GH_VERSION=2.103.3
+ARG GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
+RUN curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 120 -o /tmp/gh.tar.gz \
+    "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+  && echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/gh.tar.gz -C /tmp \
+  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
+  && rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_linux_amd64" \
+  && gh --version
+
+# The one unprivileged user. Its home is empty: no gh config, no login.
+RUN userdel -r node 2> /dev/null || true \
+  && useradd --uid 1000 --create-home --shell /bin/bash factory
+
+# The factory's own code, not the host's files and nothing secret.
+COPY scripts /opt/software-factory/scripts
+COPY adapters /opt/software-factory/adapters
+COPY stations /opt/software-factory/stations
+COPY agents /opt/software-factory/agents
+COPY containers /opt/software-factory/containers
+
+USER factory
+WORKDIR /opt/software-factory
+ENTRYPOINT ["/opt/software-factory/containers/watcher/entrypoint.sh"]

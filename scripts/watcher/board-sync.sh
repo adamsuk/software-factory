@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every 3 min (07:00-24:00 London): keep the factory project board in step
+# Every 3 min (FACTORY_WATCH_HOURS, default 07-24 London): keep the factory project board in step
 # with the factory labels. `--once` runs one sync now and exits.
 #
 # Configuration, all required; with any unset this prints "board sync not
@@ -106,4 +106,4 @@ sync_once() {
 }
 
 if [[ ${1:-} == --once ]]; then sync_once; exit 0; fi
-while true; do [[ $((10#$(TZ=Europe/London date +%H))) -ge 7 ]] || { sleep 300; continue; }; sync_once >> board-sync.log 2>&1; sleep 180; done
+while true; do factory_in_hours || { sleep 300; continue; }; sync_once >> board-sync.log 2>&1; sleep 180; done

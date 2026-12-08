@@ -125,4 +125,16 @@ FACTORY_REPOS="acme/first" run --repo acme/explicit > /dev/null
 grep -q -- "--repo acme/explicit " "$work/calls" || fail "--repo was not used: $(cat "$work/calls")"
 pass
 
+tname="order follows the shared ranking: priority, then createdAt, then number"
+cat > "$work/issues.json" << 'JSON'
+[{"number":9,"title":"newer P1","createdAt":"2026-06-01T00:00:00Z","labels":[{"name":"priority: P1"}]},
+ {"number":8,"title":"older P1","createdAt":"2026-01-01T00:00:00Z","labels":[{"name":"priority: P1"}]},
+ {"number":7,"title":"none","createdAt":"2025-01-01T00:00:00Z","labels":[]},
+ {"number":6,"title":"P0","createdAt":"2026-09-01T00:00:00Z","labels":[{"name":"priority: P0"}]}]
+JSON
+order=$(run | grep -oE '#[0-9]+' | tr -d '#' | paste -sd' ' -)
+[[ $order == "6 8 9 7" ]] || fail "unexpected order: $order"
+rm -f "$work/issues.json"
+pass
+
 echo "all factory-flagged tests passed"

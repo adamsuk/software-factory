@@ -1,0 +1,10 @@
+# Only the directories the Containerfile copies go into the build context.
+*
+!scripts
+!adapters
+!stations
+!agents
+!containers
+containers/watcher/.env
+containers/watcher/*.pem
+**/__pycache__

@@ -683,6 +683,13 @@ apply_factory_gh_app_token() {
 # override) or opencode_bin (OPENCODE_BIN override). Requires the matching CLI
 # on PATH. Every back-end then runs inside the same container, with the same
 # env scrub and git push / gh denies.
+# The builder always runs inside FACTORY_CONTAINER_IMAGE and uses the image's
+# own CLI by name (#506), so the host needs the CLI only when no image is set.
+host_cli_needed() {
+  [[ -n ${FACTORY_CONTAINER_IMAGE:-} ]] && return 0
+  command -v "$1" > /dev/null || die 2 "$1 not found"
+}
+
 resolve_llm_backend() {
   if [[ -n ${FACTORY_PROVIDER:-} ]]; then
     case "$FACTORY_PROVIDER" in
@@ -701,13 +708,13 @@ resolve_llm_backend() {
   case "$llm_backend" in
     claude)
       claude_bin=${CLAUDE_BIN:-claude}
-      command -v "$claude_bin" > /dev/null || die 2 "$claude_bin not found"
+      host_cli_needed "$claude_bin"
       ;;
     opencode)
       opencode_bin=${OPENCODE_BIN:-opencode}
-      command -v "$opencode_bin" > /dev/null || die 2 "$opencode_bin not found"
+      host_cli_needed "$opencode_bin"
       ;;
-    *) command -v grok > /dev/null || die 2 "grok not found" ;;
+    *) host_cli_needed grok ;;
   esac
 }
 
@@ -768,6 +775,15 @@ build_container_command() {
     [[ -z ${!name:-} ]] || container_cmd+=(--env "$name")
   done
   container_cmd+=("$image")
+}
+
+# Mount one host file read-only at its own path, ahead of the image (the last
+# element of container_cmd), so the container can read it (#506). No-op when
+# container_cmd is empty.
+add_container_ro_file() {
+  local file=$1 n=${#container_cmd[@]}
+  ((n)) || return 0
+  container_cmd=("${container_cmd[@]:0:n-1}" --volume "$file:$file:ro" "${container_cmd[n-1]}")
 }
 
 # The opencode back-end (#388). Same shape as the claude branch in main: the
@@ -844,6 +860,38 @@ check_secrets_dir_perms() {
   fi
 }
 
+# The commit happens in the work-order clone, not in the directory the run was
+# started from, so check the identity there (#581). Called inside the clone,
+# before the builder, so a missing identity costs no build time.
+require_commit_identity() {
+  git var GIT_COMMITTER_IDENT > /dev/null 2>&1 || die 2 "set git user.name and user.email (the identity agent commits use)"
+}
+
+tests_re='(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[a-z]+$|(^|/)test_[^/]*$'
+
+# AGENTS.md section 5: deleting, renaming or editing an existing test needs a
+# person, but adding tests does not. Filter test paths (one per line, changed
+# between $1 and HEAD) and print those that still need a person: everything
+# except a modified file whose diff only adds lines, none of which skips or
+# focuses tests. A path missing from either side (deleted, or the old side of
+# a rename) always passes through.
+drop_appended_tests() {
+  local start=$1 f del
+  local skip_re='\.(only|skip|todo)\(|\b(xit|xtest|xdescribe|fit|fdescribe)\(|skip:|@pytest\.mark\.skip|pytest\.skip\(|@unittest\.skip|\.Skip(Now|f)?\('
+  while IFS= read -r f; do
+    if git cat-file -e "$start:$f" 2> /dev/null && git cat-file -e "HEAD:$f" 2> /dev/null; then
+      del=$(git diff --no-renames --numstat "$start" HEAD -- "$f" | cut -f2)
+      if [[ "$del" == 0 ]] \
+        && ! git diff --no-renames --no-ext-diff -U0 "$start" HEAD -- "$f" \
+          | sed -n '/^@@/,$ s/^+//p' | grep -Eq "$skip_re"; then
+        continue
+      fi
+    fi
+    printf '%s\n' "$f"
+  done
+}
+
+
 main() {
   local push=false
   if [[ "${1:-}" == "--push" ]]; then push=true; shift; fi
@@ -884,6 +932,7 @@ main() {
   else
     git switch --quiet -c "$branch" "origin/$base"
   fi
+  require_commit_identity
   start=$(git rev-parse HEAD)
 
   # Built once, from the just-cloned $order; both backends read this file,
@@ -970,6 +1019,14 @@ main() {
       claude_prompt="$dir.claude-prompt.txt"
       secrets_deny=$(secrets_deny_rule) || die 2 "could not resolve the secrets directory"
       { cat "$rules"; printf '\n\n'; cat "$fenced_order"; } > "$claude_prompt"
+      # The prompt is a sibling of the clone, so the container (which mounts only
+      # $dir and the order) cannot see it: mount that one file read-only, ahead
+      # of the image (the last element of container_cmd) (#506). The sibling
+      # stays out of the clone, so it is never committed or pushed. Inside the
+      # container, run the image's own claude by name: the host path from
+      # `command -v` is not in the image. The host check above stays for early failure.
+      add_container_ro_file "$claude_prompt"
+      claude_bin=${claude_bin##*/}
       # shellcheck disable=SC2016  # $1.."$5" below expand in the inner bash -c, not this script
       "${container_cmd[@]}" \
         env -u GH_TOKEN -u GITHUB_TOKEN \
@@ -1015,11 +1072,11 @@ main() {
   setup_tree=$(git rev-parse 'HEAD^{tree}')
 
   # AGENTS.md section 5: CI config, lockfiles, agent instructions, and edits to existing tests.
-  tests_re='(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[a-z]+$|(^|/)test_[^/]*$'
   hits=$({
     git diff --no-renames -z --name-only "$start" HEAD | "$protected_paths_sh"
     git diff --no-renames --name-only --diff-filter=MDR "$start" HEAD \
-      | grep -v '^agents/work-orders/' | grep -Ei "$tests_re"
+      | grep -v '^agents/work-orders/' | grep -Ei "$tests_re" \
+      | drop_appended_tests "$start"
   } || true)
   [[ -z "$hits" ]] || die 4 "needs a person, protected paths changed: $(echo "$hits" | tr '\n' ' ')"
 

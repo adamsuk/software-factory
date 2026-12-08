@@ -41,10 +41,23 @@
 # with no is_bot field and no [bot] suffix, and returns any other GitHub App
 # the same way. Both shapes are still bots. is_bot false does not make a
 # [bot] login, a known bare login, or a looked-up Bot human. The looked-up
-# Bot login applies to reviews and issue comments. Human reviews and human
-# issue comments both count. Pull requests with no human review or comment
-# are omitted from the median and counted separately. The median is hours to
-# one decimal place.
+# Bot login applies to reviews and issue comments. That rule is implemented
+# once, in scripts/author_is_bot.py, which scripts/pr-status.sh imports too.
+# Human reviews and human issue comments both count. Pull requests with no
+# human review or comment are omitted from the median and counted separately.
+# The median is hours to one decimal place.
+# The 75th percentile is the nearest-rank value of that same sample. Sort the
+# durations and take the value at rank ceil(0.75 × n), counting from 1. With
+# 1 pull request that rank is 1, so the percentile is the only value (the
+# same figure as the median). With 2 pull requests that rank is 2, so the
+# percentile is the slower of the two (the median of two is their mean). An
+# empty sample prints n/a. Hours use the same half-up rounding to one decimal
+# place as the median.
+# "time to first human review over 24h" counts durations in that sample that
+# are strictly greater than 24 hours. A wait of exactly 24 hours is not
+# counted. Omitted pull requests (no human review or comment) are not in this
+# count. The comparison uses the unrounded duration, so one second over 24
+# hours counts even when both print as 24.0 hours.
 set -euo pipefail
 
 export LC_ALL=C
@@ -140,7 +153,13 @@ require_short_list "$open_file" || exit 7
 # When an in-window issue comment still looks human, the python below makes
 # one batched `gh api --paginate` read of issue comments for user.type.
 # A failed read exits 7, the same as the two reads above.
-python3 - "$all_file" "$open_file" "$repo" "$since" "$until" << 'PY' || exit 7
+scripts_dir=${BASH_SOURCE[0]%/*}
+case "$scripts_dir" in
+  /*) ;;
+  *) scripts_dir=$PWD/$scripts_dir ;;
+esac
+
+python3 - "$all_file" "$open_file" "$repo" "$since" "$until" "$scripts_dir" << 'PY' || exit 7
 import json
 import re
 import subprocess
@@ -148,7 +167,9 @@ import sys
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
-all_path, open_path, repo, since, until = sys.argv[1:6]
+all_path, open_path, repo, since, until, scripts_dir = sys.argv[1:7]
+sys.path.insert(0, scripts_dir)
+from author_is_bot import author_is_bot, login_key
 
 COST_RE = re.compile(r"^api_equiv_usd: ([0-9]+)(?:\.([0-9]{1,2}))?$")
 ATTEMPT_RE = re.compile(r"^attempt: ([123])$")
@@ -192,52 +213,8 @@ def in_window(instant):
     return instant is not None and since_dt <= instant < until_dt
 
 
-# Bare logins gh pr list returns with no is_bot field and no [bot] suffix.
-KNOWN_BOT_LOGINS = {
-    "coderabbitai",
-    "dependabot",
-    "github-actions",
-    "software-factory-line",
-}
-
 # Normalized logins whose issue-comment user.type is Bot.
 LOOKED_UP_BOTS = set()
-
-
-def login_key(login):
-    # REST app logins end in [bot]. gh pr list (GraphQL) omits that suffix.
-    if not isinstance(login, str) or login == "":
-        return None
-    key = login.lower()
-    if key.endswith("[bot]"):
-        key = key[:-5]
-    if key == "":
-        return None
-    return key
-
-
-def author_is_bot(author):
-    # Missing authors are not human. is_bot false does not override a [bot]
-    # login, a bare known-bot login, or an issue-comment user.type of Bot.
-    if not isinstance(author, dict):
-        return True
-    if author.get("is_bot") is True:
-        return True
-    if author.get("__typename") == "Bot":
-        return True
-    if author.get("type") == "Bot":
-        return True
-    login = author.get("login")
-    if isinstance(login, str) and login.endswith("[bot]"):
-        return True
-    if isinstance(login, str) and login.lower() in KNOWN_BOT_LOGINS:
-        return True
-    key = login_key(login)
-    if key is not None and key in LOOKED_UP_BOTS:
-        return True
-    if not isinstance(login, str) or login == "":
-        return True
-    return False
 
 
 def first_human_at(pr, opened):
@@ -255,7 +232,7 @@ def first_human_at(pr, opened):
         for review in reviews:
             if not isinstance(review, dict):
                 continue
-            if author_is_bot(review.get("author")):
+            if author_is_bot(review.get("author"), LOOKED_UP_BOTS):
                 continue
             consider(parse_instant(review.get("submittedAt")))
     comments = pr.get("comments")
@@ -263,7 +240,7 @@ def first_human_at(pr, opened):
         for comment in comments:
             if not isinstance(comment, dict):
                 continue
-            if author_is_bot(comment.get("author")):
+            if author_is_bot(comment.get("author"), LOOKED_UP_BOTS):
                 continue
             consider(parse_instant(comment.get("createdAt")))
     return best
@@ -279,6 +256,12 @@ def seconds_between(start, end):
     return Decimal(micros) / Decimal(1_000_000)
 
 
+def format_hours_1dp(seconds):
+    hours = seconds / Decimal(3600)
+    rounded = hours.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.1f}"
+
+
 def format_median_hours(samples):
     if not samples:
         return "n/a"
@@ -288,9 +271,23 @@ def format_median_hours(samples):
         mid = ordered[count // 2]
     else:
         mid = (ordered[count // 2 - 1] + ordered[count // 2]) / Decimal(2)
-    hours = mid / Decimal(3600)
-    rounded = hours.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    return f"{rounded:.1f}"
+    return format_hours_1dp(mid)
+
+
+def format_p75_hours(samples):
+    # Nearest rank, 1-based ceil(0.75 * n): (3n + 3) // 4.
+    # n=1 -> the only value. n=2 -> the slower of the two.
+    if not samples:
+        return "n/a"
+    ordered = sorted(samples)
+    rank = (3 * len(ordered) + 3) // 4
+    return format_hours_1dp(ordered[rank - 1])
+
+
+def count_over_24h(samples):
+    # Strictly over 24 hours. Exactly 86400 seconds is not counted.
+    limit = Decimal(24 * 3600)
+    return sum(1 for sample in samples if sample > limit)
 
 
 def iter_lines(body):
@@ -330,7 +327,7 @@ def unresolved_comment_author(prs):
         for comment in comments:
             if not isinstance(comment, dict):
                 continue
-            if not author_is_bot(comment.get("author")):
+            if not author_is_bot(comment.get("author"), LOOKED_UP_BOTS):
                 return True
     return False
 
@@ -472,6 +469,8 @@ def main():
         f"| review rounds | {review_rounds} |\n"
         f"| open agent prs | {open_agent} |\n"
         f"| time to first human review hours | {format_median_hours(ttfr_seconds)} |\n"
+        f"| time to first human review p75 hours | {format_p75_hours(ttfr_seconds)} |\n"
+        f"| time to first human review over 24h | {count_over_24h(ttfr_seconds)} |\n"
         f"| time to first human review sample | {len(ttfr_seconds)} |\n"
         f"| time to first human review omitted | {ttfr_omitted} |\n"
     )
