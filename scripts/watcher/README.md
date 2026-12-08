@@ -42,6 +42,14 @@ run the builder's container (`docs/runbooks/station-container.md`). Unset, or
 
 On the CodeRabbit resume path, the main lane skips a head that already has a review before the pause check. The build lane does that skip only when the lane is not paused. In the main loop, the main lane always calls `step_build`. The build lane calls `step_build` only when `build_lane_alive` is false. No script sources another file.
 
+## Queue order
+
+The triage queue and the `factory:ready` build pickup share one ranking
+(`PRIORITY_JQ_DEF` in `watch.sh`, the same order as `scripts/factory-flagged.sh`):
+`priority: next`, then `priority: P0` to `P3`, unprioritised last, then oldest
+`createdAt`, repo and number. The labels only reorder; they never make an issue
+eligible. `status.md` shows `flagged N` on its queue line.
+
 ## State files
 
 State files live under `$FACTORY_WATCH_ROOT/state/` and are not committed. That directory holds per-PR markers, grok output, `events-pending.txt`, `events-sent.log`, `cr-requests.log`, `plan-count-YYYY-MM-DD`, and the flock files `append.lock`, `events.lock`, and `build-claim.lock`.
