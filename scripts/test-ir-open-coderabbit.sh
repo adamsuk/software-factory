@@ -35,34 +35,39 @@ extract_fn() {
   ' "$1"
 }
 
+# One script, two lanes (#520): watch.new.sh is a wrapper, so the source
+# checks read watch.sh; the runtime cases below still run both lanes.
 extract_between "$root/scripts/watcher/watch.sh" "# \$1 graphql reviewThreads" "# \$1 grok JSON" > "$work/block.watch"
-extract_between "$root/scripts/watcher/watch.new.sh" "# \$1 graphql reviewThreads" "# \$1 grok JSON" > "$work/block.watch.new"
+extract_between "$root/scripts/watcher/watch.sh" "# \$1 graphql reviewThreads" "# \$1 grok JSON" > "$work/block.watch.new"
 cmp -s "$work/block.watch" "$work/block.watch.new" || fail "open-coderabbit blocks differ between watcher lanes"
 pass "open-coderabbit blocks match"
 
 extract_fn "$root/scripts/watcher/watch.sh" ir_post_comment > "$work/post.watch"
-extract_fn "$root/scripts/watcher/watch.new.sh" ir_post_comment > "$work/post.watch.new"
+extract_fn "$root/scripts/watcher/watch.sh" ir_post_comment > "$work/post.watch.new"
 cmp -s "$work/post.watch" "$work/post.watch.new" || fail "ir_post_comment copies differ"
 pass "ir_post_comment copies match"
 
 extract_fn "$root/scripts/watcher/watch.sh" ir_reply_body > "$work/reply-body.watch"
-extract_fn "$root/scripts/watcher/watch.new.sh" ir_reply_body > "$work/reply-body.watch.new"
+extract_fn "$root/scripts/watcher/watch.sh" ir_reply_body > "$work/reply-body.watch.new"
 [[ -s $work/reply-body.watch ]] || fail "ir_reply_body missing"
 cmp -s "$work/reply-body.watch" "$work/reply-body.watch.new" || fail "ir_reply_body copies differ"
 pass "ir_reply_body copies match"
 
 extract_fn "$root/scripts/watcher/watch.sh" ir_reply_threads > "$work/reply.watch"
-extract_fn "$root/scripts/watcher/watch.new.sh" ir_reply_threads > "$work/reply.watch.new"
+extract_fn "$root/scripts/watcher/watch.sh" ir_reply_threads > "$work/reply.watch.new"
 [[ -s $work/reply.watch ]] || fail "ir_reply_threads missing"
 cmp -s "$work/reply.watch" "$work/reply.watch.new" || fail "ir_reply_threads copies differ"
 pass "ir_reply_threads copies match"
 
 extract_fn "$root/scripts/watcher/watch.sh" ir_save_result > "$work/save.watch"
-extract_fn "$root/scripts/watcher/watch.new.sh" ir_save_result > "$work/save.watch.new"
+extract_fn "$root/scripts/watcher/watch.sh" ir_save_result > "$work/save.watch.new"
 cmp -s "$work/save.watch" "$work/save.watch.new" || fail "ir_save_result copies differ"
 pass "ir_save_result copies match"
 
-for lane in watch watch.new; do
+# One script, two lanes (#520): watch.new.sh is a wrapper, so the source
+# checks read watch.sh; the runtime cases below still run both lanes.
+# shellcheck disable=SC2043
+for lane in watch; do
   body=$(sed -n '/^step_independent_review() {/,/^}/p' "$root/scripts/watcher/${lane}.sh")
   [[ -n $body ]] || fail "$lane: step_independent_review not found"
   printf '%s\n' "$body" | awk '
@@ -101,7 +106,8 @@ if grep -F -q 'changes-requested alone does **not** force FIX/ESCALATE' "$root/a
 fi
 pass "reviewer brief states the rule"
 
-for lane in watch watch.new; do
+# shellcheck disable=SC2043
+for lane in watch; do
   f="$root/scripts/watcher/${lane}.sh"
   grep -F -q 'CI_FIX_ROUNDS=3' "$f" || fail "$lane does not set CI_FIX_ROUNDS=3"
   grep -F -q 'REVIEW_COMMENT_FIX_ROUNDS=5' "$f" || fail "$lane does not set REVIEW_COMMENT_FIX_ROUNDS=5"
@@ -138,7 +144,7 @@ pass "review-comment cap is 5 and the CI fix-loop stays at 3"
 
 for fn in ir_clear_guard_fix ir_pass_still_blocked ir_comment_limit ir_outstanding_lines ir_comment_prefix ir_post_split ir_unthreaded_body ir_post_unthreaded_dispositions; do
   extract_fn "$root/scripts/watcher/watch.sh" "$fn" > "$work/fn.${fn}.watch"
-  extract_fn "$root/scripts/watcher/watch.new.sh" "$fn" > "$work/fn.${fn}.watch.new"
+  extract_fn "$root/scripts/watcher/watch.sh" "$fn" > "$work/fn.${fn}.watch.new"
   [[ -s $work/fn.${fn}.watch ]] || fail "$fn missing"
   cmp -s "$work/fn.${fn}.watch" "$work/fn.${fn}.watch.new" || fail "$fn copies differ"
 done
