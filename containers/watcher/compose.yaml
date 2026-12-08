@@ -26,6 +26,25 @@ x-watcher: &watcher
     FACTORY_CLONE_ROOT: /srv/factory/work/clones
     FACTORY_WORKSPACE: /srv/factory/work/clones
     TMPDIR: /srv/factory/work/tmp
+    # Optional model per job kind (#617). The watcher resolves one model per run
+    # (FACTORY_MODEL_<KIND>, else FACTORY_MODEL) and hands it to the station as
+    # FACTORY_MODEL; the adapters, such as opencode's --model, read that. Kinds:
+    # BUILD, FIX, CONFLICT, REVIEW, TRIAGE, PLAN, FOREMAN. Empty means unset.
+    FACTORY_MODEL: ${FACTORY_MODEL:-}
+    FACTORY_MODEL_BUILD: ${FACTORY_MODEL_BUILD:-}
+    FACTORY_MODEL_FIX: ${FACTORY_MODEL_FIX:-}
+    FACTORY_MODEL_CONFLICT: ${FACTORY_MODEL_CONFLICT:-}
+    FACTORY_MODEL_REVIEW: ${FACTORY_MODEL_REVIEW:-}
+    FACTORY_MODEL_TRIAGE: ${FACTORY_MODEL_TRIAGE:-}
+    FACTORY_MODEL_PLAN: ${FACTORY_MODEL_PLAN:-}
+    FACTORY_MODEL_FOREMAN: ${FACTORY_MODEL_FOREMAN:-}
+    # Opt-in, off by default (#617). 1 makes the main and build lanes share one
+    # flock (state/agent-run.lock in the shared factory-home volume), so only one
+    # agent run is live at a time, for example on a single small GPU. A job that
+    # cannot get the lock within FACTORY_AGENT_LOCK_WAIT seconds (default 300)
+    # waits for the next cycle.
+    FACTORY_SINGLE_AGENT_RUN: ${FACTORY_SINGLE_AGENT_RUN:-}
+    FACTORY_AGENT_LOCK_WAIT: ${FACTORY_AGENT_LOCK_WAIT:-}
   volumes: &watcher-volumes
     - factory-home:/srv/factory/home
     - factory-work:/srv/factory/work

@@ -23,6 +23,19 @@ Source for the two factory watcher lanes. The scripts read their machine paths a
 
 `FACTORY_HOME_REPO` (`owner/repo`) holds work orders and epics: the watcher clones it, plans its epics, and matches focus and close references against it. The watcher usually runs from `FACTORY_WATCH_ROOT`, which is not a clone, so set `FACTORY_HOME_REPO` on the host. `FACTORY_REPOS` is the space-separated `owner/repo` allowlist the lanes work on. `FACTORY_APPROVER_LOGIN` is the human login whose comments count as approval: `push-protected.sh` accepts its comment containing `<!-- factory:approve -->` (or the legacy chat-approval marker). `FACTORY_BLOCKED_OWNERS` is a space-separated list of owners the watcher never clones, modifies or merges, and the prompts name that list; there is no default list in code. `FACTORY_PROVIDER` is `grok`, `claudecode` or `opencode`; `watch.sh` and `watch.new.sh` stop with exit 2 and a message on any other value. The triage call site runs the `adapters/<provider>/run.sh` adapter for a non-grok provider; every other agent call still goes through Grok. `LANE` stays as it is in the lane scripts. The committed default is `main`.
 
+### Model per job kind and one agent run at a time (#617)
+
+Both are opt-in; with neither set the forwarded model and the run order are as before.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FACTORY_MODEL` | unset | The model every run gets (opencode passes it as `--model`). |
+| `FACTORY_MODEL_BUILD`, `_FIX`, `_CONFLICT`, `_REVIEW`, `_TRIAGE`, `_PLAN`, `_FOREMAN` | unset | Overrides for one job kind. `BUILD` is `run-work-order.sh`'s builder; `FOREMAN` writes the work order. Unset or empty falls back to `FACTORY_MODEL`. |
+| `FACTORY_SINGLE_AGENT_RUN` | unset (off) | `1` makes both lanes share one `flock` on `state/agent-run.lock`, so only one agent run is live at a time, for example on one small GPU with `OLLAMA_NUM_PARALLEL=1`. |
+| `FACTORY_AGENT_LOCK_WAIT` | `300` | Seconds a job waits for that lock. On timeout the job is deferred to the next cycle, not failed. |
+
+The watcher resolves one model per run and forwards it to the station as `FACTORY_MODEL`; the adapters are unchanged. Only runs that go through an adapter (`FACTORY_PROVIDER` other than `grok`) use it. The lock is taken when a job passes its availability check and held until its run ends; a build holds it from the foreman run through `run-work-order.sh`. `state/` must be the same volume in both lanes, as it is in `containers/watcher/compose.yaml`, which passes all of these through to both lanes.
+
 The shared settings and the `factory_*` helpers are defined once, in `factory-env.sh`. Each watcher script loads it from its own directory with the same short loader between `# >>> factory env` and `# <<< factory env`, and sources nothing else. `factory-env.sh` must therefore sit beside the scripts, in a checkout and in `$FACTORY_WATCH_ROOT` alike: a script that cannot read it stops with exit 1 and a message naming the path. Add a shared setting to `factory-env.sh`, not to the scripts.
 
 The lanes can also run as a Docker Compose project that restarts them: `docs/runbooks/compose-watcher.md`.
