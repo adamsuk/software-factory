@@ -293,6 +293,31 @@ for lane in watch watch.new; do
     echo "ok: $lane foreman still calls grok with the same command line, FACTORY_PROVIDER='${p:-unset}'"
   done
 done
+# Conflict call site (#406). It writes to a target-repo checkout (CHANGELOG.md
+# merge conflict), so the adapter comes from the home-repo clone, as for review,
+# and the role is foreman, the write-capable role. watch.new.sh has no conflict
+# call site, so only the main lane is covered.
+lane=watch
+{
+  w=$(run_kind_case "$lane" claudecode conflict "cc-conflict" no)
+  [[ -s $w/calls/claude.calls ]] || fail "$lane: conflict under claudecode did not run the adapter ($(tail -3 "$w/out.log" 2>/dev/null))"
+  [[ ! -e $w/calls/grok.calls ]] || fail "$lane: grok ran for conflict under claudecode"
+  grep -Fq 'You are the foreman station' "$w/calls/claude.stdin" || fail "$lane: conflict did not use the foreman role"
+  grep -Fq 'review this' "$w/calls/claude.stdin" || fail "$lane: conflict prompt did not reach the provider"
+  [[ $(wc -l < "$w/calls/runtime.log") -eq 1 ]] || fail "$lane: conflict did not start the adapter through the container runtime"
+  grep -Fq -- "--volume $w/target:$w/target " "$w/calls/runtime.log" || fail "$lane: conflict did not mount the checkout"
+  if grep -Fq -- '--env GH_TOKEN' "$w/calls/runtime.log"; then fail "$lane: conflict got a GitHub token"; fi
+  echo "ok: $lane conflict runs the claudecode adapter as foreman, with no grok on PATH"
+  for p in "" grok; do
+    w=$(run_kind_case "$lane" "$p" conflict "gconflict-${p:-unset}" yes)
+    [[ -s $w/calls/grok.calls ]] || fail "$lane: conflict with FACTORY_PROVIDER='${p}' did not call grok"
+    [[ ! -e $w/calls/claude.calls ]] || fail "$lane: claude ran for conflict with FACTORY_PROVIDER='${p}'"
+    expect="--prompt-file PROMPT --output-format json --max-turns 25 --always-approve --cwd $w/target --json-schema {\"type\":\"object\",\"required\":[\"verdict\"]}"
+    got=$(sed -E 's#--prompt-file [^ ]+#--prompt-file PROMPT#' "$w/calls/grok.args")
+    [[ $got == "$expect" ]] || fail "$lane: the grok command line for conflict changed: [$got]"
+    echo "ok: $lane conflict still calls grok with the same command line, FACTORY_PROVIDER='${p:-unset}'"
+  done
+}
 # The GitHub token (#428). grok's container gets GH_TOKEN only for the kinds
 # whose prompts call gh, and only when the App is configured, so the token is
 # the bot's installation token and never the operator's own login.

@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-08 (watcher conflict call site on the provider seam)
+
+### Changed
+
+- The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) now runs the adapter for `FACTORY_PROVIDER` instead of always calling grok (#406, part of #400). Its cwd is a target-repo checkout, so, like `review`, the adapter is looked up in the home-repo clone and the checkout is passed as `--workdir`. The role is `foreman`, the write-capable role, as for `plan` and `foreman`. Sandbox and deny rules are the same for every provider, and `conflict` still gets no `GH_TOKEN`. With `FACTORY_PROVIDER` unset or `grok` the grok command line is unchanged. New cases in `scripts/test-watcher-provider.sh`; existing assertions: none changed. `watch.new.sh` has no conflict call site and is untouched.
+
 ## 2026-12-08 (watcher image can build Python repos)
 
 ### Fixed
