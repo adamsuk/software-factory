@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-07 (watcher picks up flagged work first)
+
+### Added
+
+- The watcher orders the triage queue and the `factory:ready` build pickup by one ranking: `priority: next`, then `priority: P0` to `P3`, unprioritised last, then oldest `createdAt`, repo and number. `scripts/factory-flagged.sh` uses the same ranking. The labels only reorder; eligibility, focus, budgets and in-flight caps are unchanged, and `priority: next` never makes an issue eligible. `status.md` shows a `flagged N` count. New `scripts/test-watch-priority.sh` (CI runs every `scripts/test-*.sh`, so no CI config change); new case in `scripts/test-factory-flagged.sh`, no existing assertion changed (#598).
+
 ## 2026-12-07 (triage station gets the bot's GitHub token)
 
 ### Fixed

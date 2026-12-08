@@ -261,6 +261,7 @@ WEEK_START=""
 TODAY_UTC=""
 READY_COUNT=0
 TRIAGE_COUNT=0
+FLAGGED_COUNT=0
 WINDOW_OPEN=0
 CYCLE_DIR=""
 ISSUE_CACHE=""
@@ -1952,6 +1953,8 @@ collect_issues() {
       log "issue list failed for ${repo}"
     fi
   done
+  FLAGGED_COUNT=$(jq -s '[.[] | select(any(.labels[]?; .name == "priority: next"))] | length' "$ISSUE_CACHE" 2>/dev/null || echo 0)
+  [[ $FLAGGED_COUNT =~ ^[0-9]+$ ]] || FLAGGED_COUNT=0
   READY_COUNT=$(jq -s '[.[] | select(any(.labels[]?; .name == "factory:ready"))] | length' "$ISSUE_CACHE" 2>/dev/null || echo 0)
   TRIAGE_COUNT=$(jq -s '[.[] | select(any(.labels[]?; .name == "factory:triage"))] | length' "$ISSUE_CACHE" 2>/dev/null || echo 0)
   [[ $READY_COUNT =~ ^[0-9]+$ ]] || READY_COUNT=0
@@ -2012,10 +2015,24 @@ one_target_repo() {
   target_repo_lines "$body" | awk 'NF { print; exit }'
 }
 
+# One ranking for every issue-pickup queue: priority: next first, then P0..P3 (unprioritised last),
+# then oldest createdAt, repo, number. Labels only reorder; they never grant
+# eligibility. Kept identical to scripts/factory-flagged.sh (test-watch-priority.sh).
+# shellcheck disable=SC2016
+PRIORITY_JQ_DEF='def prank:
+    [ .labels[]?.name ] as $n
+    | [ (if ($n | index("priority: next")) then 0 else 1 end),
+        (if   ($n | index("priority: P0")) then 0
+         elif ($n | index("priority: P1")) then 1
+         elif ($n | index("priority: P2")) then 2
+         elif ($n | index("priority: P3")) then 3
+         else 4 end) ];
+  def pkey: [ prank, (.createdAt // ""), (.repo // ""), .number ];'
+
 issue_rows_with_label() {
   local label=$1
-  jq -s -c --arg l "$label" '
-    [ .[] | select(any(.labels[]?; .name == $l)) ] | sort_by(.createdAt) | .[]
+  jq -s -c --arg l "$label" "$PRIORITY_JQ_DEF"'
+    [ .[] | select(any(.labels[]?; .name == $l)) ] | sort_by(pkey) | .[]
   ' "$ISSUE_CACHE"
 }
 
@@ -5565,7 +5582,7 @@ step_triage() {
         return 0
       fi
     fi
-  done < <(jq -s -c '[ .[] | select(any(.labels[]?; .name == "factory:triage")) ] | sort_by(.createdAt) | .[]' "$ISSUE_CACHE")
+  done < <(jq -s -c "$PRIORITY_JQ_DEF"'[ .[] | select(any(.labels[]?; .name == "factory:triage")) ] | sort_by(pkey) | .[]' "$ISSUE_CACHE")
   if (( ! saw )); then
     log "triage: no factory:triage issue"
   fi
@@ -5689,7 +5706,7 @@ write_status() {
     printf '%s\n' "- Last action: ${LAST_ACTION}"
     printf '%s\n' "- Grok runs today (UTC): ${RUNS_TODAY} / ${DAY_CAP}"
     printf '%s\n' "- Grok runs this ISO week (Monday ${WEEK_START} UTC): ${RUNS_WEEK} / ${WEEK_CAP}"
-    printf '%s\n' "- Queue: factory:ready ${READY_COUNT}, factory:triage ${TRIAGE_COUNT}"
+    printf '%s\n' "- Queue: factory:ready ${READY_COUNT}, factory:triage ${TRIAGE_COUNT}, flagged ${FLAGGED_COUNT}"
     printf '\n%s\n\n' '## This cycle'
     if ((${#ACTIONS[@]} == 0)); then
       printf '%s\n' "- (none)"
