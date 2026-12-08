@@ -11,7 +11,8 @@
 # additive, so it never displaces an issue's single factory:* status
 # (AGENTS.md section 9). More than one issue may carry it.
 #
-# Order: priority P0, P1, P2, P3, then unprioritised, then issue number.
+# Order: priority: next, P0, P1, P2, P3, unprioritised, then oldest first, then number.
+# The watcher honours the same order (scripts/watcher/watch.sh, PRIORITY_JQ_DEF).
 # Read-only: gh issue list only. Never writes, never picks anything up.
 set -euo pipefail
 
@@ -57,7 +58,7 @@ command -v gh > /dev/null 2>&1 || die 2 "gh not found in PATH"
 command -v jq > /dev/null 2>&1 || die 2 "jq not found in PATH"
 
 json=$(gh issue list --repo "$repo" --state open --label "$label" \
-  --limit 200 --json number,title,labels) || die 7 "could not list issues"
+  --limit 200 --json number,title,labels,createdAt) || die 7 "could not list issues"
 
 count=$(printf '%s' "$json" | jq 'length')
 if [[ "$count" -eq 0 ]]; then
@@ -68,15 +69,18 @@ fi
 echo "Flagged for pickup in $repo ($count):"
 echo
 
-# rank: P0=0 .. P3=3, unprioritised last. Then by issue number.
+# Shared order (the watcher uses the same def, pinned by test-watch-priority.sh):
+# priority: next first, then P0..P3 (unprioritised last), then createdAt, repo, number.
 printf '%s' "$json" | jq -r '
-  def rank:
-    [ .labels[].name ] as $n
-    | if   ($n | index("priority: P0")) then 0
-      elif ($n | index("priority: P1")) then 1
-      elif ($n | index("priority: P2")) then 2
-      elif ($n | index("priority: P3")) then 3
-      else 4 end;
+  def prank:
+    [ .labels[]?.name ] as $n
+    | [ (if ($n | index("priority: next")) then 0 else 1 end),
+        (if   ($n | index("priority: P0")) then 0
+         elif ($n | index("priority: P1")) then 1
+         elif ($n | index("priority: P2")) then 2
+         elif ($n | index("priority: P3")) then 3
+         else 4 end) ];
+  def pkey: [ prank, (.createdAt // ""), (.repo // ""), .number ];
   def prio:
     [ .labels[].name ]
     | map(select(startswith("priority: ") and . != "priority: next"))
@@ -85,8 +89,8 @@ printf '%s' "$json" | jq -r '
     [ .labels[].name ]
     | map(select(startswith("factory:")))
     | if length == 0 then "(no status)" else .[0] end;
-  [ .[] | { r: rank, number, title, p: prio, s: status } ]
-  | sort_by(.r, .number)
+  [ .[] | { k: pkey, number, title, p: prio, s: status } ]
+  | sort_by(.k)
   | .[]
   | "  \(.p)  #\(.number)  [\(.s)]  \(.title)"
 '

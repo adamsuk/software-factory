@@ -222,8 +222,13 @@ scripts/factory-flagged.sh
 ```
 
 That lists the flagged issues in the order to work them — `priority: P0` first,
-then P1, P2, P3, unprioritised last, and by issue number within a priority. It
-is read-only and picks up nothing itself.
+then P1, P2, P3, unprioritised last, then oldest first. It is read-only and
+picks up nothing itself.
+
+The watcher honours the same labels: its triage queue and its `factory:ready`
+build pickup go `priority: next` first, then P0 to P3, unprioritised last, then
+oldest. The labels only reorder; an issue still has to be `factory:ready`
+(and pass focus, budgets and in-flight caps) to be built.
 
 Each flagged issue still goes through the stations
 ([`stations/README.md`](stations/README.md)), and merging stays with the maintainer

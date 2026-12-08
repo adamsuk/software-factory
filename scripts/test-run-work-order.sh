@@ -1610,7 +1610,7 @@ done
 # shellcheck disable=SC2030,SC2031  # subshell-local env on purpose
 resolve_with() { # env assignments as args; prints "<llm_backend>" or the error
   (
-    unset FACTORY_PROVIDER FACTORY_LLM CLAUDE_BIN OPENCODE_BIN
+    unset FACTORY_PROVIDER FACTORY_LLM CLAUDE_BIN OPENCODE_BIN FACTORY_CONTAINER_IMAGE
     PATH="$pbin:$ORIG_PATH"
     export PATH
     for kv in "$@"; do export "${kv?}"; done

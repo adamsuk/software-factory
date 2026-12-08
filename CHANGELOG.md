@@ -22,6 +22,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Your actions and Open pull requests start collapsed too, with their counts in the heading (#510).
 - Running now starts collapsed too, with a count of running items in the heading (#510).
 - Hygiene lists factory PRs with no open issue: every issue they close or refer to (`Closes`, `Refs` lines) is closed, or they name none. They have no card on the board, so they could sit unnoticed. Repos whose open issues may be cut off at 100 are not judged (#510).
+## 2026-12-08 (fix call site on the provider seam)
+
+### Changed
+
+- The watcher's `fix` call site (`run_grok fix`) now goes through the provider seam like triage, review, plan and foreman: with `FACTORY_PROVIDER` set to a non-grok provider it runs `adapters/<provider>/run.sh` with role `builder` (the role that may write to a clone), the adapter taken from the home-repo clone and the PR checkout passed as `--workdir`, with the same sandbox, mounts and deny rules. With it unset or `grok` the grok command line is unchanged. `watch.new.sh` sources `watch.sh`, so both lanes change. Fix-loop rules (AGENTS.md §4, §10.3) are unchanged. New cases in `scripts/test-watcher-provider.sh`, no existing assertion changed (#407).
+
+## 2026-12-08 (watcher image can build Python repos)
+
+### Fixed
+
+- The watcher image installed `python3` without `python3-venv`, so `setup_python` (`python3 -m venv`) failed with rc=6 on every Python build. `containers/watcher/Containerfile` now installs `python3-venv`, and ShellCheck 0.11.0 with the same version and SHA256 check as `.github/workflows/lint.yml`. `resolve_with` in `scripts/test-run-work-order.sh` now also unsets `FACTORY_CONTAINER_IMAGE` (unset only, no assertion changed). New `scripts/test-watcher-image-venv.sh` guards both Containerfile changes; CI runs every `scripts/test-*.sh`, so no workflow change (#601).
+
+## 2026-12-07 (watcher picks up flagged work first)
+
+### Added
+
+- The watcher orders the triage queue and the `factory:ready` build pickup by one ranking: `priority: next`, then `priority: P0` to `P3`, unprioritised last, then oldest `createdAt`, repo and number. `scripts/factory-flagged.sh` uses the same ranking. The labels only reorder; eligibility, focus, budgets and in-flight caps are unchanged, and `priority: next` never makes an issue eligible. `status.md` shows a `flagged N` count. New `scripts/test-watch-priority.sh` (CI runs every `scripts/test-*.sh`, so no CI config change); new case in `scripts/test-factory-flagged.sh`, no existing assertion changed (#598).
+
+## 2026-12-07 (triage station gets the bot's GitHub token)
+
+### Fixed
+
+- The watcher's triage runs could not post their comment or set labels, because `run_grok` cleared `GH_TOKEN` for the `triage` kind while its prompt tells the agent to use `gh`; issues stayed at `factory:triage` and each retry spent a budget run. The decision is now one function, `run_grok_gets_gh_token`: `triage`, `foreman`, `plan` and `dependabot-triage` (the kinds whose prompts call `gh`) get `GH_TOKEN` only when `FACTORY_GH_APP_ID` is set and the token is a `ghs_` installation token (#210), for every provider. `dependabot-triage` was grok-only before, though its prompt runs `gh pr checks` whichever provider runs it. `review`, `fix` and `conflict` still never get it. New `scripts/test-watch-gh-token.sh`, which also checks every prompt that calls `gh` against the forwarded set; existing tests: none changed (#599).
 
 ## 2026-12-05 (watcher reads plain-text adapter replies)
 
