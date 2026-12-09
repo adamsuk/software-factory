@@ -265,7 +265,7 @@ run_start_proxy() { # extra entries (may be empty)
     export PATH="$work/dbin:$PATH" DLOG="$dlog" DCOPIED="$work/copied" DOCKER_HOST=tcp://fake:2375
     export FACTORY_REPO_ROOT="$root_dir"
     if [[ -n $1 ]]; then export FACTORY_EGRESS_ALLOW_EXTRA="$1"; else unset FACTORY_EGRESS_ALLOW_EXTRA; fi
-    # shellcheck source=containers/watcher/dind-setup.sh
+    # shellcheck source=containers/watcher/dind-setup.sh disable=SC1091 # not in the scripts/*.sh input list
     source "$wdir/dind-setup.sh"
     start_proxy
   ) || fail "dind-setup start_proxy failed"
