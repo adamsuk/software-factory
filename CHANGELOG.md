@@ -3,6 +3,24 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-09 (watcher counts only the latest run per check)
+
+### Fixed
+
+- The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
+
+## 2026-12-08 (fix call site on the provider seam)
+
+### Changed
+
+- The watcher's `fix` call site (`run_grok fix`) now goes through the provider seam like triage, review, plan and foreman: with `FACTORY_PROVIDER` set to a non-grok provider it runs `adapters/<provider>/run.sh` with role `builder` (the role that may write to a clone), the adapter taken from the home-repo clone and the PR checkout passed as `--workdir`, with the same sandbox, mounts and deny rules. With it unset or `grok` the grok command line is unchanged. `watch.new.sh` sources `watch.sh`, so both lanes change. Fix-loop rules (AGENTS.md §4, §10.3) are unchanged. New cases in `scripts/test-watcher-provider.sh`, no existing assertion changed (#407).
+
+## 2026-12-08 (watcher image can build Python repos)
+
+### Fixed
+
+- The watcher image installed `python3` without `python3-venv`, so `setup_python` (`python3 -m venv`) failed with rc=6 on every Python build. `containers/watcher/Containerfile` now installs `python3-venv`, and ShellCheck 0.11.0 with the same version and SHA256 check as `.github/workflows/lint.yml`. `resolve_with` in `scripts/test-run-work-order.sh` now also unsets `FACTORY_CONTAINER_IMAGE` (unset only, no assertion changed). New `scripts/test-watcher-image-venv.sh` guards both Containerfile changes; CI runs every `scripts/test-*.sh`, so no workflow change (#601).
+
 ## 2026-12-07 (factory dashboard)
 
 ### Added
@@ -22,17 +40,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Your actions and Open pull requests start collapsed too, with their counts in the heading (#510).
 - Running now starts collapsed too, with a count of running items in the heading (#510).
 - Hygiene lists factory PRs with no open issue: every issue they close or refer to (`Closes`, `Refs` lines) is closed, or they name none. They have no card on the board, so they could sit unnoticed. Repos whose open issues may be cut off at 100 are not judged (#510).
-## 2026-12-08 (fix call site on the provider seam)
-
-### Changed
-
-- The watcher's `fix` call site (`run_grok fix`) now goes through the provider seam like triage, review, plan and foreman: with `FACTORY_PROVIDER` set to a non-grok provider it runs `adapters/<provider>/run.sh` with role `builder` (the role that may write to a clone), the adapter taken from the home-repo clone and the PR checkout passed as `--workdir`, with the same sandbox, mounts and deny rules. With it unset or `grok` the grok command line is unchanged. `watch.new.sh` sources `watch.sh`, so both lanes change. Fix-loop rules (AGENTS.md §4, §10.3) are unchanged. New cases in `scripts/test-watcher-provider.sh`, no existing assertion changed (#407).
-
-## 2026-12-08 (watcher image can build Python repos)
-
-### Fixed
-
-- The watcher image installed `python3` without `python3-venv`, so `setup_python` (`python3 -m venv`) failed with rc=6 on every Python build. `containers/watcher/Containerfile` now installs `python3-venv`, and ShellCheck 0.11.0 with the same version and SHA256 check as `.github/workflows/lint.yml`. `resolve_with` in `scripts/test-run-work-order.sh` now also unsets `FACTORY_CONTAINER_IMAGE` (unset only, no assertion changed). New `scripts/test-watcher-image-venv.sh` guards both Containerfile changes; CI runs every `scripts/test-*.sh`, so no workflow change (#601).
 
 ## 2026-12-07 (watcher picks up flagged work first)
 
