@@ -9,6 +9,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `docs/stations/07-release.md`: the station 07 release procedure. Input `factory:release`, Scott approves production, the approval comment records approver, environment name and deployment id, a successful deploy hands a `factory:done` candidate to 08 Observe, and a failed approval or deploy sets `factory:blocked` with a comment naming why and who must act. Links the rollback runbook. Docs only (#607).
 
+## 2026-12-09 (watcher counts only the latest run per check)
+
+### Fixed
+
+- The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
+
+## 2026-12-08 (model per job kind, one agent run at a time)
+
+### Added
+
+- Optional `FACTORY_MODEL_BUILD`, `_FIX`, `_CONFLICT`, `_REVIEW`, `_TRIAGE`, `_PLAN` and `_FOREMAN` overrides. The watcher resolves one model per run, falling back to `FACTORY_MODEL`, and forwards it to the station as `FACTORY_MODEL`. Builds export it to `run-work-order.sh`, which forwards it into the builder container and passes it as `--model` to the opencode and Claude Code builders. CHANGELOG-only conflict resolution now runs the `FACTORY_PROVIDER` adapter as builder, like fix, so `FACTORY_MODEL_CONFLICT` applies. The adapters do not change.
+- Opt-in `FACTORY_SINGLE_AGENT_RUN=1`: both lanes share one `flock` on `state/agent-run.lock`, held for every agent run including run-work-order builds. A wait longer than `FACTORY_AGENT_LOCK_WAIT` seconds (default 300) defers the job to the next cycle instead of failing it. The ledger row is written before the lock is released, agent processes do not inherit the lock, and station containers are labelled `factory.station=1` so one left running by a watcher that died mid-run is stopped before the next run.
+- Both pass through `containers/watcher/compose.yaml` to both lanes and are documented there, in `.env.example` and in `scripts/watcher/README.md`. With neither set nothing changes. New `scripts/test-watch-model-per-kind.sh`; `scripts/test-watcher-compose.sh` gains assertions for the new variables, none changed (#617).
+
+## 2026-12-08 (opencode on a local Ollama)
+
+### Added
+
+- The station image installs a pinned opencode CLI (`OPENCODE_VERSION` in `scripts/build-station-image.sh`); the station tag is now `localhost/factory-station:claude-2.1.322-opencode-1.19.6-gh-2.103.3`. **Hosts must rebuild and export the new tag as `FACTORY_CONTAINER_IMAGE`.** For `FACTORY_PROVIDER=opencode`, `scripts/container-env.sh` forwards `OPENCODE_CONFIG_CONTENT` and `FACTORY_MODEL` by name, and a set `OPENCODE_CONFIG_CONTENT` stands in for an API key, in `scripts/watcher-preflight.sh` too. `containers/watcher/dind-setup.sh` appends the space-separated EREs in `FACTORY_EGRESS_ALLOW_EXTRA` to the proxy allowlist as written, with no glob expansion (unset changes nothing); compose passes it to `dind-setup` from `containers/watcher/.env`. See "Local models (Ollama)" in `adapters/README.md`. Existing test changed only for the new tag shape in `scripts/test-watcher-compose.sh` (#596).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
