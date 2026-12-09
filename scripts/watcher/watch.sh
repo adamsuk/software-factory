@@ -786,7 +786,15 @@ checks_report() {
         elif (.conclusion == null or .conclusion == "") then "pending"
         else "bad" end
       end;
-    items as $a
+    # Keep only the latest run per check (name, or context for status
+    # contexts), so a superseded failure does not count (#624).
+    def stamp: (.completedAt // .startedAt // .createdAt // "");
+    def latest:
+      [ to_entries[] | .value + {__i: .key} ]
+      | group_by(if .__typename == "StatusContext" then "s:" + (.context // "")
+                 else "c:" + (.name // "") end)
+      | map(sort_by([stamp, .__i]) | last);
+    (items | latest) as $a
     | if ($a | length) == 0 then "empty\tnone"
       else
         ($a | map(kind)) as $k
