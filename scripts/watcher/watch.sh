@@ -1911,16 +1911,15 @@ run_grok() {
   fi
   # Per-kind model (#617): forwarded to the station as FACTORY_MODEL. Nothing is
   # set when neither the kind's override nor FACTORY_MODEL is.
-  local -a model_env=()
   local kind_model
   kind_model=$(model_for_kind "$kind")
-  [[ -z $kind_model ]] || model_env=("FACTORY_MODEL=${kind_model}")
+  [[ -z $kind_model ]] || grok_cmd=(env "FACTORY_MODEL=${kind_model}" "${grok_cmd[@]}")
   log "grok start kind=${kind} provider=${provider} repo=${repo} ref=${ref} turns=${turns} cwd=${cwd}"
   if (( grok_gh_token )); then
     # Only the bot's installation token, only into the container (see above).
-    timeout 40m env -u GITHUB_TOKEN ${model_env[@]+"${model_env[@]}"} "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
+    timeout 40m env -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
   else
-    timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN ${model_env[@]+"${model_env[@]}"} "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
+    timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
   fi
   (( AGENT_LOCK_KEEP )) || agent_lock_release
   # Grok can run long enough for the installation token to expire. Refresh
