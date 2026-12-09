@@ -68,7 +68,12 @@ FACTORY_MODEL=opus ./scripts/station-run.sh --provider claudecode reviewer ctx.m
 ## Local models (Ollama)
 
 `FACTORY_PROVIDER=opencode` can run stations against an Ollama server on the
-watcher host's LAN. Three settings, none committed to the repo:
+watcher host's LAN. Three settings, none committed to the repo. For the
+Compose watcher, put them in `containers/watcher/.env`: exports in the host
+shell do not reach the watcher containers. The watchers read that file
+directly; `FACTORY_EGRESS_ALLOW_EXTRA` reaches `dind-setup` by Compose
+interpolation from the same file. The `export` lines below are for a watcher
+run straight from a shell.
 
 - `OPENCODE_CONFIG_CONTENT`: opencode's inline JSON config. It and
   `FACTORY_MODEL` are forwarded into the station container by name. With it

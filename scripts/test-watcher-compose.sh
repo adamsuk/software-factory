@@ -249,6 +249,8 @@ pass
 # --- FACTORY_EGRESS_ALLOW_EXTRA (#596) ---------------------------------------
 tname="dind-setup appends FACTORY_EGRESS_ALLOW_EXTRA to the proxy allowlist"
 grep -q 'FACTORY_EGRESS_ALLOW_EXTRA' "$wdir/.env.example" || fail ".env.example does not list FACTORY_EGRESS_ALLOW_EXTRA"
+# shellcheck disable=SC2016 # a literal compose interpolation
+grep -qF 'FACTORY_EGRESS_ALLOW_EXTRA: ${FACTORY_EGRESS_ALLOW_EXTRA:-}' "$compose" || fail "compose.yaml does not pass FACTORY_EGRESS_ALLOW_EXTRA to dind-setup"
 dlog="$work/docker.log"
 mkdir -p "$work/dbin"
 cat > "$work/dbin/docker" << 'FAKE'
@@ -264,6 +266,7 @@ run_start_proxy() { # extra entries (may be empty)
   (
     export PATH="$work/dbin:$PATH" DLOG="$dlog" DCOPIED="$work/copied" DOCKER_HOST=tcp://fake:2375
     export FACTORY_REPO_ROOT="$root_dir"
+    cd "$root_dir" # names like adapters and containers, for a glob to match
     if [[ -n $1 ]]; then export FACTORY_EGRESS_ALLOW_EXTRA="$1"; else unset FACTORY_EGRESS_ALLOW_EXTRA; fi
     # shellcheck source=containers/watcher/dind-setup.sh disable=SC1091 # not in the scripts/*.sh input list
     source "$wdir/dind-setup.sh"
@@ -280,6 +283,10 @@ grep -qx '\^ollama\\\.lan\$' "$work/copied" || fail "the second extra entry is m
 while IFS= read -r line; do
   grep -qxF -- "$line" "$work/copied" || fail "default entry lost: $line"
 done < "$root_dir/containers/egress-proxy/allowlist.txt"
+run_start_proxy '[ac]* ^lan\.host$'
+grep -qxF -- '[ac]*' "$work/copied" || fail "an ERE with glob characters was not written as given: $(tail -n 3 "$work/copied")"
+grep -qx 'adapters' "$work/copied" && fail "an ERE was expanded against file names"
+grep -qx '\^lan\\\.host\$' "$work/copied" || fail "the entry after a glob-like one is missing"
 cp_line=$(grep -n '^docker cp' "$dlog" | cut -d: -f1)
 start_line=$(grep -n '^docker start' "$dlog" | cut -d: -f1)
 [[ -n $cp_line && -n $start_line && $cp_line -lt $start_line ]] || fail "the allowlist is not in place before the proxy starts"

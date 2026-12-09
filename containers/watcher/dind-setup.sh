@@ -23,10 +23,14 @@ start_proxy() {
       --network factory-egress-out localhost/factory-egress-proxy:1 > /dev/null
   else
     local list entry
+    local -a extras
+    # Split on whitespace into an array: no pathname expansion, so an ERE such
+    # as [ac]* is written as given, not matched against file names.
+    read -r -a extras <<< "$FACTORY_EGRESS_ALLOW_EXTRA"
     list=$(mktemp)
     cat "$root/containers/egress-proxy/allowlist.txt" > "$list"
     [[ -z $(tail -c1 "$list") ]] || echo >> "$list"
-    for entry in $FACTORY_EGRESS_ALLOW_EXTRA; do
+    for entry in "${extras[@]}"; do
       printf '%s\n' "$entry" >> "$list"
     done
     chmod 644 "$list" # the proxy runs as an unprivileged user

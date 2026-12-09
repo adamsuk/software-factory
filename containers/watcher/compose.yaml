@@ -68,6 +68,7 @@ services:
     entrypoint: ["/opt/software-factory/containers/watcher/dind-setup.sh"]
     environment:
       DOCKER_HOST: tcp://dind:2375
+      FACTORY_EGRESS_ALLOW_EXTRA: ${FACTORY_EGRESS_ALLOW_EXTRA:-}
     volumes:
       - factory-home:/srv/factory/home
       - factory-work:/srv/factory/work
