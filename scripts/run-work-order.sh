@@ -742,6 +742,7 @@ build_container_command() {
   proxy=$(container_proxy) || exit 9
   container_cmd=(
     "$runtime" run --rm -i
+    --label factory.station=1
     --volume "$dir:$dir"
     --volume "$order:$order:ro"
     --env HOME=/factory-home
@@ -774,6 +775,10 @@ build_container_command() {
   for name in "$@"; do
     [[ -z ${!name:-} ]] || container_cmd+=(--env "$name")
   done
+  # The builder's model (#617): the watcher sets FACTORY_MODEL from
+  # FACTORY_MODEL_BUILD. By name, like the credentials; unset keeps the
+  # back-end's own default.
+  [[ -z ${FACTORY_MODEL:-} ]] || container_cmd+=(--env FACTORY_MODEL)
   container_cmd+=("$image")
 }
 
@@ -830,7 +835,8 @@ run_opencode_builder() {
     env -u GH_TOKEN -u GITHUB_TOKEN \
     GH_CONFIG_DIR="$gh_config_dir" GIT_TERMINAL_PROMPT=0 \
     OPENCODE_CONFIG_CONTENT="$perm" \
-    bash -c 'cd "$1" && exec "$2" run --format json --file "$3" \
+    bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
+      cd "$1" && exec "$2" run --format json "${m[@]}" --file "$3" \
       "Carry out the attached rules and work order. Do not push or call gh."' \
       _ "$dir" "$opencode_bin" "$prompt" \
     > "$dir.opencode-raw.json" || rc=$?
@@ -1048,7 +1054,8 @@ main() {
         -u GIT_ASKPASS -u SSH_AUTH_SOCK \
         env -u GH_TOKEN -u GITHUB_TOKEN \
         GH_CONFIG_DIR="$gh_config_dir" GIT_TERMINAL_PROMPT=0 \
-        bash -c 'cd "$1" && exec "$2" -p --output-format json --max-turns "$3" \
+        bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
+          cd "$1" && exec "$2" -p --output-format json --max-turns "$3" "${m[@]}" \
           --permission-mode bypassPermissions --setting-sources user \
           --disallowedTools "$5" "Bash(*factory-secrets*)" \
             "Bash(git push*)" "Bash(gh *)" "Bash(gh)" "WebSearch" "WebFetch" \

@@ -194,7 +194,7 @@ while [[ $# -gt 0 ]]; do
       envs+=("$2")
       shift 2
       ;;
-    --tmpfs | --workdir | --user | --userns | --network) shift 2 ;;
+    --tmpfs | --workdir | --user | --userns | --network | --label) shift 2 ;;
     *)
       shift
       break

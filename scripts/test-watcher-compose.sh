@@ -62,6 +62,20 @@ if grep -v '^[[:space:]]*#' "$compose" "$wdir"/*.sh | grep -q 'docker\.sock'; th
 fi
 pass
 
+tname="compose.yaml passes the per-kind model and single-run settings to both lanes (#617)"
+python3 -I - "$compose" << 'PY' || fail "compose.yaml does not pass the #617 variables to both lanes"
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+names = ["FACTORY_MODEL"] + ["FACTORY_MODEL_" + k for k in ("BUILD", "FIX", "CONFLICT", "REVIEW", "TRIAGE", "PLAN", "FOREMAN")]
+names += ["FACTORY_SINGLE_AGENT_RUN", "FACTORY_AGENT_LOCK_WAIT"]
+for lane in ("watcher-main", "watcher-build"):
+    env = doc["services"][lane]["environment"]
+    for n in names:
+        assert n in env, f"{lane}: {n} is not passed through"
+        assert env[n] == "${%s:-}" % n, f"{lane}: {n} is not an empty-by-default pass-through: {env[n]}"
+PY
+pass
+
 tname=".env.example lists every variable by name with no values"
 names=$(grep -v '^[[:space:]]*#' "$wdir/.env.example" | grep -v '^[[:space:]]*$')
 if printf '%s\n' "$names" | grep -E -v '^[A-Z][A-Z0-9_]*=$' > /dev/null; then

@@ -171,6 +171,7 @@ station_container_command() {
 
   station_cmd=(
     "$runtime" run --rm
+    --label factory.station=1
     --cap-drop ALL
     --security-opt no-new-privileges
     --volume "$workdir:$workdir"
