@@ -18,7 +18,7 @@ x-watcher: &watcher
   environment: &watcher-env
     DOCKER_HOST: tcp://dind:2375
     FACTORY_CONTAINER_RUNTIME: docker
-    FACTORY_CONTAINER_IMAGE: ${FACTORY_CONTAINER_IMAGE:-localhost/factory-station:claude-2.1.322-opencode-2.2.0-gh-2.103.3}
+    FACTORY_CONTAINER_IMAGE: ${FACTORY_CONTAINER_IMAGE:-localhost/factory-station:claude-2.1.322-opencode-1.19.6-gh-2.103.3}
     FACTORY_CONTAINER_NETWORK: factory-egress
     FACTORY_CONTAINER_PROXY: http://factory-egress-proxy:8888
     FACTORY_GH_APP_KEY_FILE: /run/secrets/gh-app-key.pem

@@ -23,7 +23,7 @@ STATION_BASE_IMAGE="docker.io/library/node@sha256:33d41cc7365593a3622f3f1ce1c6af
 PROXY_BASE_IMAGE="docker.io/library/alpine@sha256:0f49f331d9212aff11b932863be4eb01cdf962969aa86dab7d1ee21ac6f5f52b"
 CLAUDE_CODE_VERSION="2.1.322"
 # The opencode CLI (npm package opencode-ai), for FACTORY_PROVIDER=opencode.
-OPENCODE_VERSION="2.2.0"
+OPENCODE_VERSION="1.19.6"
 # gh from github.com/cli/cli releases; the digest is the linux_amd64 archive's
 # line in that release's checksums file.
 GH_VERSION="2.103.3"
