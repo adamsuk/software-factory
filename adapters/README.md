@@ -77,7 +77,11 @@ run straight from a shell.
 
 - `OPENCODE_CONFIG_CONTENT`: opencode's inline JSON config. It and
   `FACTORY_MODEL` are forwarded into the station container by name. With it
-  set, no API key is needed.
+  set, no API key is needed. Builds use it too: `scripts/run-work-order.sh`
+  keeps its `$schema`, `provider`, `model`, `small_model`,
+  `enabled_providers` and `disabled_providers` keys, drops the rest, and puts
+  the builder's own `permission` and `autoupdate` on top, so it adds the
+  provider but cannot loosen the builder's deny rules (#628).
 - `FACTORY_MODEL`: `<provider id>/<model>`, e.g. `ollama/qwen3-coder`.
 - `FACTORY_EGRESS_ALLOW_EXTRA`: space-separated EREs appended to the egress
   proxy's allowlist by `containers/watcher/dind-setup.sh`, e.g.
@@ -102,10 +106,9 @@ export OPENCODE_CONFIG_CONTENT='{
 
 ## Role coverage
 
-`builder` runs only on grok, because `scripts/run-work-order.sh` invokes the
-grok CLI directly. Every other role runs from the composed bundle on any
-provider. Making the builder provider-agnostic needs that script changed and is
-not done yet.
+`builder` runs in `scripts/run-work-order.sh`, which starts the CLI for
+`FACTORY_PROVIDER` itself (grok, Claude Code or opencode) rather than through
+these adapters. Every other role runs from the composed bundle on any provider.
 
 ## Available Adapters
 

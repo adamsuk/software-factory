@@ -1683,6 +1683,61 @@ main_src=$(declare -f main)
 [[ "$main_src" == *'build_container_command "$dir" "$fenced_order" "$llm_backend"'* ]] || fail "main does not build the container for every back-end"
 [[ "$main_src" == *'run_opencode_builder'* ]] || fail "main does not run the opencode back-end"
 
+# The operator's OPENCODE_CONFIG_CONTENT reaches the opencode builder (#628):
+# its provider and model keys are kept, the builder's deny rules always win,
+# and anything that is not a JSON object stops the build before opencode runs.
+oc_cfg_run() { # operator config ("" for unset); prints the builder's exit code
+  : > "$ow/env.txt"
+  # shellcheck disable=SC2030,SC2031  # subshell-local env on purpose
+  (
+    if [[ -n $1 ]]; then export OPENCODE_CONFIG_CONTENT="$1"; else unset OPENCODE_CONFIG_CONTENT; fi
+    export OC_ENV_DUMP=$ow/env.txt OC_ARGS_DUMP=$ow/args.txt OC_PWD_DUMP=$ow/pwd.txt
+    PATH="$ow/bin:$ORIG_PATH"
+    export PATH
+    dir=$ow/clone rules=$ow/AGENTS.md fenced_order=$ow/fenced.md
+    opencode_bin=opencode gh_config_dir=$ow/ghconfig
+    container_cmd=()
+    run_opencode_builder
+  ) > "$ow/run.out" 2>&1
+  echo $?
+}
+oc_cfg() { grep '^OPENCODE_CONFIG_CONTENT=' "$ow/env.txt" | cut -d= -f2-; }
+
+tname="opencode-config-unset"
+assert_eq "$(oc_cfg_run "")" "0"
+base_cfg=$(oc_cfg)
+assert_eq "$(printf '%s' "$base_cfg" | jq -c 'keys')" '["autoupdate","permission"]'
+
+tname="opencode-config-provider-kept"
+# shellcheck disable=SC2016 # a literal "$schema" key, not an expansion
+op='{"$schema":"https://opencode.ai/config.json","provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://lan:11434/v1"},"models":{"qwen3:8b":{}}}},"model":"ollama/qwen3:8b"}'
+assert_eq "$(oc_cfg_run "$op")" "0"
+cfg=$(oc_cfg)
+assert_eq "$(printf '%s' "$cfg" | jq -r '.provider.ollama.options.baseURL')" "http://lan:11434/v1"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.model')" "ollama/qwen3:8b"
+assert_eq "$(printf '%s' "$cfg" | jq -c '.permission')" "$(printf '%s' "$base_cfg" | jq -c '.permission')"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.autoupdate')" "false"
+
+tname="opencode-config-cannot-loosen"
+op='{"provider":{"ollama":{}},"permission":{"bash":{"git push*":"allow","gh *":"allow"},"webfetch":"allow"},"agent":{"build":{"permission":{"bash":"allow"}}},"autoupdate":true,"mcp":{"x":{"type":"local","command":["x"]}}}'
+assert_eq "$(oc_cfg_run "$op")" "0"
+cfg=$(oc_cfg)
+assert_eq "$(printf '%s' "$cfg" | jq -r '.permission.bash["git push*"]')" "deny"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.permission.bash["gh *"]')" "deny"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.permission.webfetch')" "deny"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.autoupdate')" "false"
+assert_eq "$(printf '%s' "$cfg" | jq -c '[has("agent"), has("mcp")]')" "[false,false]"
+
+tname="opencode-config-invalid"
+rm -f "$ow/args.txt"
+code=$(oc_cfg_run '{"provider": sentinel-628-not-json')
+[[ $code != 0 ]] || fail "invalid OPENCODE_CONFIG_CONTENT did not stop the build"
+[[ ! -e $ow/args.txt ]] || fail "opencode started with an invalid config"
+! grep -q 'sentinel-628' "$ow/run.out" || fail "the invalid config value was printed"
+grep -q 'OPENCODE_CONFIG_CONTENT is not a JSON object' "$ow/run.out" || fail "no message for an invalid config: $(cat "$ow/run.out")"
+code=$(oc_cfg_run '["a","list"]')
+[[ $code != 0 ]] || fail "a non-object OPENCODE_CONFIG_CONTENT did not stop the build"
+
 # --- building guard ---------------------------------------------------------
 # require_building_label runs before git push. Own fake gh; the cases above
 # keep theirs.
