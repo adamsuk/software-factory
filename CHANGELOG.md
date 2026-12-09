@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-09 (station 07 release procedure)
+
+### Added
+
+- `docs/stations/07-release.md`: the station 07 release procedure. Input `factory:release`, Scott approves production, the approval comment records approver, environment name and deployment id, a successful deploy hands a `factory:done` candidate to 08 Observe, and a failed approval or deploy sets `factory:blocked` with a comment naming why and who must act. Links the rollback runbook. Docs only (#607).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
