@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-09 (watcher counts only the latest run per check)
+
+### Fixed
+
+- The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
