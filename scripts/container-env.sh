@@ -89,6 +89,17 @@ provider_credentials() {
   esac
 }
 
+# Settings a provider needs besides a credential, forwarded by name when set
+# (#596). opencode takes a custom provider (a local Ollama) as inline JSON in
+# OPENCODE_CONFIG_CONTENT, and the model in FACTORY_MODEL. Such a provider
+# needs no key, so a set OPENCODE_CONFIG_CONTENT also satisfies the credential
+# check below.
+provider_settings() {
+  case "$1" in
+    opencode) echo OPENCODE_CONFIG_CONTENT FACTORY_MODEL ;;
+  esac
+}
+
 # station_container_command <provider> <workdir> <forward> [<read-only path>...]
 #
 # Sets the global station_cmd array: the runtime invocation that starts one
@@ -138,6 +149,7 @@ station_container_command() {
   for name in "${names[@]}"; do
     [[ -z ${!name:-} ]] || have_credential=true
   done
+  [[ $provider != opencode || -z ${OPENCODE_CONFIG_CONTENT:-} ]] || have_credential=true
   local grok_bin="" grok_auth=""
   if [[ "$provider" == grok ]]; then
     if [[ -n ${FACTORY_GROK_BIN:-} ]]; then
@@ -207,9 +219,13 @@ station_container_command() {
   # the caller to container root, so it also needs keep-id.
   station_cmd+=(--user "$(id -u):$(id -g)")
   [[ "$(basename -- "$runtime")" != podman ]] || station_cmd+=(--userns keep-id)
+  # A name in more than one list (FACTORY_MODEL) is forwarded once.
+  local seen=""
   # shellcheck disable=SC2086  # $forward is a list of names, split on purpose
-  for name in $forward "${names[@]}"; do
-    [[ -z ${!name:-} ]] || station_cmd+=(--env "$name")
+  for name in $forward "${names[@]}" $(provider_settings "$provider"); do
+    [[ -n ${!name:-} && " ${seen} " != *" $name "* ]] || continue
+    seen+="$name "
+    station_cmd+=(--env "$name")
   done
   station_cmd+=("$image")
 }
