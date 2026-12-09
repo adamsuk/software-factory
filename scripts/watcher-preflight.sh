@@ -68,8 +68,10 @@ case $provider in
     if ! command -v opencode > /dev/null 2>&1 && [[ $image_set -eq 0 ]]; then
       note_missing "opencode"
     fi
-    if [[ -z ${OPENCODE_API_KEY:-} && -z ${OPENROUTER_API_KEY:-} && -z ${OPENAI_API_KEY:-} && -z ${ANTHROPIC_API_KEY:-} ]]; then
-      note_missing "OPENCODE_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY"
+    # OPENCODE_CONFIG_CONTENT stands in for a key, as in scripts/container-env.sh:
+    # a keyless provider such as a LAN Ollama (#596).
+    if [[ -z ${OPENCODE_API_KEY:-} && -z ${OPENROUTER_API_KEY:-} && -z ${OPENAI_API_KEY:-} && -z ${ANTHROPIC_API_KEY:-} && -z ${OPENCODE_CONFIG_CONTENT:-} ]]; then
+      note_missing "OPENCODE_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY or OPENCODE_CONFIG_CONTENT"
     fi
     ;;
 esac
