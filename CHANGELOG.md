@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-08 (opencode on a local Ollama)
+
+### Added
+
+- The station image installs a pinned opencode CLI (`OPENCODE_VERSION` in `scripts/build-station-image.sh`); the station tag is now `localhost/factory-station:claude-2.1.322-opencode-1.19.6-gh-2.103.3`. **Hosts must rebuild and export the new tag as `FACTORY_CONTAINER_IMAGE`.** For `FACTORY_PROVIDER=opencode`, `scripts/container-env.sh` forwards `OPENCODE_CONFIG_CONTENT` and `FACTORY_MODEL` by name, and a set `OPENCODE_CONFIG_CONTENT` stands in for an API key, in `scripts/watcher-preflight.sh` too. `containers/watcher/dind-setup.sh` appends the space-separated EREs in `FACTORY_EGRESS_ALLOW_EXTRA` to the proxy allowlist as written, with no glob expansion (unset changes nothing); compose passes it to `dind-setup` from `containers/watcher/.env`. See "Local models (Ollama)" in `adapters/README.md`. Existing test changed only for the new tag shape in `scripts/test-watcher-compose.sh` (#596).
+
 ## 2026-12-09 (watcher counts only the latest run per check)
 
 ### Fixed

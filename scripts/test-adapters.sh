@@ -256,4 +256,48 @@ guard_line=$(grep -n 'FACTORY_STATION_CONTAINER' "$root_dir/adapters/grok/run.sh
 [[ -n "$builder_line" && "$builder_line" -lt "$guard_line" ]] || fail "the container check comes before the builder hand-over"
 pass
 
+# --- container-env: opencode settings go in by name (#596) --------------------
+ce_cmd() { # provider, forward list, then the environment: prints the runtime argv, one word per line
+  (
+    die() { echo "die $*" >&2; return "$1"; }
+    export FACTORY_CONTAINER_RUNTIME=true FACTORY_CONTAINER_IMAGE=img FACTORY_CONTAINER_NETWORK=none
+    unset OPENCODE_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY OPENCODE_CONFIG_CONTENT FACTORY_MODEL
+    local provider=$1 forward=$2
+    shift 2
+    local kv; for kv in "$@"; do export "${kv?}"; done
+    # shellcheck source=scripts/container-env.sh
+    source "$root_dir/scripts/container-env.sh"
+    station_container_command "$provider" "$work" "$forward" || exit 9
+    printf '%s\n' "${station_cmd[@]}"
+  )
+}
+
+tname="container-env forwards OPENCODE_CONFIG_CONTENT and FACTORY_MODEL to opencode by name"
+cfg='{"provider":{"ollama":{"options":{"baseURL":"http://lan:11434/v1"}}}}'
+out=$(ce_cmd opencode FACTORY_MODEL OPENCODE_API_KEY=k "OPENCODE_CONFIG_CONTENT=$cfg" FACTORY_MODEL=ollama/m)
+assert_contains "$out" $'--env\nOPENCODE_CONFIG_CONTENT'
+assert_contains "$out" $'--env\nFACTORY_MODEL'
+assert_not_contains "$out" "baseURL"
+assert_not_contains "$out" "ollama/m"
+[[ $(grep -c '^FACTORY_MODEL$' <<< "$out") -eq 1 ]] || fail "FACTORY_MODEL forwarded more than once"
+pass
+
+tname="container-env forwards FACTORY_MODEL to opencode even when the caller did not ask"
+out=$(ce_cmd opencode "" OPENCODE_API_KEY=k FACTORY_MODEL=ollama/m)
+assert_contains "$out" $'--env\nFACTORY_MODEL'
+pass
+
+tname="a local opencode provider needs no API key"
+out=$(ce_cmd opencode FACTORY_MODEL "OPENCODE_CONFIG_CONTENT=$cfg") || fail "refused to start without a key"
+assert_contains "$out" $'--env\nOPENCODE_CONFIG_CONTENT'
+pass
+
+tname="container-env keeps OPENCODE_CONFIG_CONTENT from other providers and still needs a key without it"
+out=$(ce_cmd claudecode FACTORY_MODEL CLAUDE_CODE_OAUTH_TOKEN=t "OPENCODE_CONFIG_CONTENT=$cfg")
+assert_not_contains "$out" "OPENCODE_CONFIG_CONTENT"
+code=0
+ce_cmd opencode FACTORY_MODEL FACTORY_MODEL=ollama/m > /dev/null 2>&1 || code=$?
+[[ $code -eq 9 ]] || fail "opencode with no key and no config should exit 9, got $code"
+pass
+
 echo "all adapter tests passed"
