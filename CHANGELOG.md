@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-09 (station 05 review page)
+
+### Added
+
+- `docs/stations/05-review.md`: station 05 Review's owner, input, output, labels, depth rule, open-PR cap, success metrics (with the script for each) and definition of done, linking to the briefs and scripts (#605).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
