@@ -12,6 +12,9 @@ root=$(cd "$here/.." && pwd)
 scratch=$(mktemp -d)
 trap '[[ -n ${KEEP:-} ]] || rm -rf "$scratch"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+# An operator's own settings must not leak into the cases; each case sets its own.
+unset FACTORY_MODEL FACTORY_MODEL_BUILD FACTORY_MODEL_FIX FACTORY_MODEL_CONFLICT FACTORY_MODEL_REVIEW \
+  FACTORY_MODEL_TRIAGE FACTORY_MODEL_PLAN FACTORY_MODEL_FOREMAN FACTORY_SINGLE_AGENT_RUN FACTORY_AGENT_LOCK_WAIT
 pass() { printf 'ok: %s\n' "$*"; }
 
 # setup_case TAG: a watcher tree with fakes under $scratch/TAG.
@@ -42,6 +45,7 @@ ENDGH
 if [[ ${1:-} == --help ]]; then echo "--print --model --append-system-prompt --permission-mode"; exit 0; fi
 cat > /dev/null
 echo "${FACTORY_MODEL-UNSET}" >> "$CALLS_DIR/models"
+for fd in /proc/$$/fd/*; do readlink "$fd"; done 2>/dev/null | grep -c 'agent-run\.lock' >> "$CALLS_DIR/lockfds" || true
 sleep "${FAKE_RUN_SECONDS:-0}"
 echo ran >> "$CALLS_DIR/claude.calls"
 ENDCL
@@ -97,7 +101,7 @@ last_model() { tail -n 1 "$1/calls/models" 2>/dev/null || echo NONE; }
 # model the adapter's CLI sees is what the watcher forwarded.
 declare -A var=([fix]=FACTORY_MODEL_FIX [conflict]=FACTORY_MODEL_CONFLICT [review]=FACTORY_MODEL_REVIEW
   [triage]=FACTORY_MODEL_TRIAGE [plan]=FACTORY_MODEL_PLAN [foreman]=FACTORY_MODEL_FOREMAN)
-for kind in fix review triage plan foreman; do
+for kind in fix conflict review triage plan foreman; do
   w=$(setup_case "kind-$kind")
   in_case "$w" main run_kind "$kind" "$w"
   [[ $(last_model "$w") == UNSET ]] || fail "$kind: a model was forwarded with no setting ($(last_model "$w"))"
@@ -114,12 +118,12 @@ for kind in fix review triage plan foreman; do
   pass "$kind: per-kind override, FACTORY_MODEL fallback, nothing forwarded by default"
 done
 
-# conflict still runs grok, not an adapter, so check what the watcher resolves.
-got=$(FACTORY_MODEL_CONFLICT=c FACTORY_MODEL=base in_case "$(setup_case conflict)" main model_for_kind conflict)
-[[ $got == c ]] || fail "conflict override: $got"
-got=$(FACTORY_MODEL=base in_case "$(setup_case conflict2)" main model_for_kind conflict)
-[[ $got == base ]] || fail "conflict fallback: $got"
-pass "conflict: override and fallback resolve"
+# conflict goes through the adapter with the builder role, like fix.
+w=$(setup_case conflict-route)
+FACTORY_MODEL_CONFLICT=c in_case "$w" main run_kind conflict "$w"
+grep -q -- '--role builder' "$w/calls/runtime.log" || fail "conflict did not run the adapter as builder: $(tail -n 1 "$w/calls/runtime.log")"
+grep -q -- '--env FACTORY_MODEL' "$w/calls/runtime.log" || fail "conflict station did not get FACTORY_MODEL"
+pass "conflict: runs the adapter for FACTORY_PROVIDER with its model"
 
 # The build kind resolves for run-work-order; empty override falls back.
 w=$(setup_case resolve)
@@ -132,6 +136,53 @@ got=$(in_case "$w" main model_for_kind build)
 # shellcheck disable=SC2016
 grep -Fq 'build_model=$(model_for_kind build)' "$root/scripts/watcher/watch.sh" || fail "run-work-order call site does not resolve the build model"
 pass "build model resolves for run-work-order, with fallback"
+
+# run-work-order forwards that model into the builder container and hands it to
+# the builder CLI; with none set, no model and no --env.
+rw=$scratch/rwo
+mkdir -p "$rw/bin" "$rw/clone" "$rw/ghconfig"
+cat > "$rw/bin/opencode" << 'ENDOC'
+#!/bin/bash
+printf '%s\n' "$*" > "$OC_ARGS"
+ENDOC
+chmod +x "$rw/bin/opencode"
+printf '%s\n' rules > "$rw/AGENTS.md"
+printf '%s\n' order > "$rw/fenced.md"
+rwo() { # FACTORY_MODEL value (empty: unset), then a command run with run-work-order.sh sourced
+  local model=$1
+  shift
+  (
+    unset FACTORY_MODEL
+    [[ -z $model ]] || export FACTORY_MODEL=$model
+    export PATH="$rw/bin:$PATH" OC_ARGS="$rw/args" HOME="$rw"
+    # shellcheck disable=SC1091
+    source "$root/scripts/run-work-order.sh"
+    dir=$rw/clone rules=$rw/AGENTS.md fenced_order=$rw/fenced.md
+    opencode_bin=opencode gh_config_dir=$rw/ghconfig
+    "$@"
+  )
+}
+oc_run() { container_cmd=(); run_opencode_builder > /dev/null 2>&1; cat "$OC_ARGS"; }
+cc_argv() {
+  PATH="$scratch/single/bin:$PATH" FACTORY_CONTAINER_IMAGE=img FACTORY_CONTAINER_NETWORK=factory-egress-test
+  export PATH FACTORY_CONTAINER_IMAGE FACTORY_CONTAINER_NETWORK
+  build_container_command "$rw/clone" "$rw/fenced.md" opencode
+  printf '%s\n' "${container_cmd[@]}"
+}
+mkdir -p "$scratch/single/bin" && cp "$root/scripts/fixtures/fake-container-runtime.sh" "$scratch/single/bin/podman"
+chmod +x "$scratch/single/bin/podman"
+got=$(rwo local-build oc_run)
+[[ $got == *"--model local-build"* ]] || fail "opencode builder did not get the model: $got"
+got=$(rwo "" oc_run)
+[[ $got != *--model* ]] || fail "opencode builder got a model with none set: $got"
+got=$(rwo local-build cc_argv)
+grep -qx FACTORY_MODEL <<< "$got" || fail "builder container does not forward FACTORY_MODEL"
+grep -qx 'factory.station=1' <<< "$got" || fail "builder container has no station label"
+got=$(rwo "" cc_argv)
+! grep -qx FACTORY_MODEL <<< "$got" || fail "builder container forwards FACTORY_MODEL with none set"
+# shellcheck disable=SC2016
+grep -Fq -- '--max-turns "$3" "${m[@]}"' "$root/scripts/run-work-order.sh" || fail "claude builder does not take the model"
+pass "build: the model reaches the builder container and CLI; nothing by default"
 
 # --- single agent run --------------------------------------------------------
 # Two lanes share one watch root. A long run in the main lane holds the lock;
@@ -183,12 +234,50 @@ two_lanes "$w2" 0
 [[ $(cat "$w2/b.out") == started && ! -e $w2/watch/state/agent-run.lock ]] || fail "FACTORY_SINGLE_AGENT_RUN=0 changed behaviour"
 pass "defaults unchanged: no lock, no defer"
 
+# The job's processes do not inherit the lock descriptor; the lock is still held.
+w=$(setup_case nofd)
+( export FACTORY_SINGLE_AGENT_RUN=1 FACTORY_AGENT_LOCK_WAIT=1; in_case "$w" main job_run "$w" 1 > /dev/null 2>&1 )
+[[ $(cat "$w/calls/lockfds") == 0 ]] || fail "the agent process inherited the lock descriptor"
+pass "agent processes do not inherit the lock descriptor"
+
+# A station left by a watcher that died mid-run is stopped before the next run.
+w=$(setup_case orphan)
+cat > "$w/bin/fakert" << 'ENDRT'
+#!/bin/bash
+echo "$*" >> "$CALLS_DIR/rt.log"
+case $1 in
+  ps) [[ -e $CALLS_DIR/stopped ]] || echo orphan123 ;;
+  stop) [[ -n ${STUCK:-} ]] || touch "$CALLS_DIR/stopped" ;;
+esac
+ENDRT
+chmod +x "$w/bin/fakert"
+orphan_check() { FACTORY_CONTAINER_RUNTIME=$1/bin/fakert; job_check 9; }
+got=$(FACTORY_SINGLE_AGENT_RUN=1 in_case "$w" main orphan_check "$w" 2>/dev/null)
+[[ $got == started ]] || fail "run not admitted after stopping the orphan: $got"
+grep -q 'label=factory.station=1' "$w/calls/rt.log" || fail "orphans not looked up by the station label"
+grep -q '^stop .*orphan123' "$w/calls/rt.log" || fail "orphan station not stopped"
+w=$(setup_case orphan-stuck)
+cp "$scratch/orphan/bin/fakert" "$w/bin/fakert"
+got=$(STUCK=1 FACTORY_SINGLE_AGENT_RUN=1 in_case "$w" main orphan_check "$w" 2>/dev/null)
+[[ $got == deferred:lock ]] || fail "run admitted beside a station that would not stop: $got"
+w=$(setup_case orphan-off)
+cp "$scratch/orphan/bin/fakert" "$w/bin/fakert"
+got=$(in_case "$w" main orphan_check "$w" 2>/dev/null)
+[[ $got == started && ! -e $w/calls/rt.log ]] || fail "stations looked up without FACTORY_SINGLE_AGENT_RUN"
+pass "a station left by an earlier watcher is stopped first; a stuck one defers the job"
+
 # The recheck after the lock wait and the lock release on failed builds.
 grep -Fq 'appeared while waiting for the agent run lock' "$root/scripts/watcher/watch.sh" || fail "no PAUSE recheck after the lock wait"
 grep -Fq 'after waiting for the agent run lock' "$root/scripts/watcher/watch.sh" || fail "no budget recheck after the lock wait"
 [[ $(grep -c 'AGENT_LOCK_KEEP=0' "$root/scripts/watcher/watch.sh") -ge 5 ]] || fail "failed foreman or rejected order does not release the lock"
-# Documented limits: conflict (Grok) and build (run-work-order) do not consume the model.
-grep -Fq 'CONFLICT` runs always use Grok' "$root/scripts/watcher/README.md" || fail "conflict limitation not documented"
-pass "lock recheck and release paths present"
+# The ledger row is written before the lock goes: inside run_grok_once for agent
+# runs, and ahead of the release for builds.
+wrapper=$(sed -n '/^run_grok() {/,/^}/p' "$root/scripts/watcher/watch.sh")
+[[ $wrapper == *'run_grok_once "$@"'*'agent_lock_release'* ]] || fail "run_grok does not release after run_grok_once"
+! sed -n '/^run_grok_once() {/,/^}/p' "$root/scripts/watcher/watch.sh" | grep -q agent_lock_release || fail "run_grok_once releases before its ledger row"
+# shellcheck disable=SC2016 # literal source text
+grep -A4 'ledger_append "$(date -u +%Y-%m-%dT%H:%M:%SZ)" build' "$root/scripts/watcher/watch.sh" | grep -q agent_lock_release \
+  || fail "a build releases the lock before its ledger row"
+pass "lock recheck and release paths present; ledger before release"
 
 echo "all per-kind model and single-run tests passed"

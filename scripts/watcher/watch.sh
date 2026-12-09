@@ -469,7 +469,11 @@ model_for_kind() {
 # cycle. run_grok releases the lock when its run ends; a build keeps it
 # (AGENT_LOCK_KEEP=1) through the foreman run and run-work-order. Any hold left
 # by a job that did not reach run_grok is dropped at the next check and at the
-# end of the cycle. Unset or any other value: no lock, nothing changes.
+# end of the cycle. The run's ledger row is written before the lock is released,
+# so the next holder's budget check counts it. Job processes do not inherit the
+# lock descriptor (agent_lock_unshared), and a station left running by a watcher
+# that died mid-run is stopped before the next run starts
+# (agent_lock_stop_orphans). Unset or any other value: no lock, nothing changes.
 AGENT_LOCK_FD=""
 AGENT_LOCK_KEEP=0
 agent_lock_release() {
@@ -478,6 +482,48 @@ agent_lock_release() {
     AGENT_LOCK_FD=""
   fi
   return 0
+}
+
+# Station containers carry this label (scripts/container-env.sh and
+# scripts/run-work-order.sh), so one left behind can be found.
+STATION_LABEL=factory.station=1
+
+# Called with the lock held, when no other agent run can be live: a labelled
+# station still running was started by a watcher that was killed or restarted
+# mid-run (its docker run client died, the container did not). Stop it, so a
+# new run never starts beside it. 1 when one is still running after the stop.
+agent_lock_stop_orphans() {
+  local rt=${FACTORY_CONTAINER_RUNTIME:-} cand ids
+  if [[ -z $rt ]]; then
+    for cand in podman docker nerdctl; do
+      if command -v "$cand" > /dev/null 2>&1; then
+        rt=$cand
+        break
+      fi
+    done
+  fi
+  [[ -n $rt ]] || return 0
+  ids=$("$rt" ps -q --filter "label=${STATION_LABEL}" 2>/dev/null) || return 0
+  [[ -n $ids ]] || return 0
+  log "agent run lock: stopping station container(s) left by an earlier watcher: ${ids//$'\n'/ }"
+  # shellcheck disable=SC2086 # one container id per word
+  "$rt" stop -t 30 $ids > /dev/null 2>&1 || true
+  ids=$("$rt" ps -q --filter "label=${STATION_LABEL}" 2>/dev/null) || ids=""
+  [[ -z $ids ]]
+}
+
+# Run a command without the lock descriptor. The watcher keeps its own copy for
+# the whole run, so the lock stays held, but a background process the job
+# starts (a setup_command service, say) cannot keep it after the job ends.
+agent_lock_unshared() {
+  if [[ -n $AGENT_LOCK_FD ]]; then
+    (
+      exec {AGENT_LOCK_FD}>&-
+      exec "$@"
+    )
+  else
+    "$@"
+  fi
 }
 
 agent_lock_acquire() {
@@ -495,6 +541,11 @@ agent_lock_acquire() {
     agent_lock_release
     return 1
   fi
+  if ! agent_lock_stop_orphans; then
+    log "agent run lock: a station from an earlier watcher is still running"
+    agent_lock_release
+    return 1
+  fi
   return 0
 }
 
@@ -508,6 +559,9 @@ grok_job_available() {
   local key left
   GROK_BLOCK=""
   AGENT_LOCK_KEEP=0
+  # A hold left by a job that never reached run_grok goes now, before any
+  # early return below, so the other lane is not kept waiting on it.
+  agent_lock_release
   refresh_counts
   if (( GROK_USED >= LOOP_CAP )); then
     log "skip grok: cycle cap ${GROK_USED}/${LOOP_CAP}"
@@ -1735,7 +1789,16 @@ run_grok_gets_gh_token() {
   esac
 }
 
+# Every return path releases the agent run lock, unless a build keeps it, and
+# only after run_grok_once has written its ledger row (#617).
 run_grok() {
+  local rc=0
+  run_grok_once "$@" || rc=$?
+  (( AGENT_LOCK_KEEP )) || agent_lock_release
+  return "$rc"
+}
+
+run_grok_once() {
   local kind=$1 repo=$2 ref=$3 turns=$4 cwd=$5 prompt=$6 schema=${7:-}
   if (( turns > 40 )); then
     turns=40
@@ -1777,6 +1840,9 @@ run_grok() {
     # role is builder, the one that writes to a clone (stations/README.md,
     # "Which roles may write"); the fix prompt still forbids commit and push.
     fix) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
+    # conflict (#617): the CHANGELOG-only merge resolution edits a target-repo
+    # checkout, like fix, so the same adapter route, role and model forwarding.
+    conflict) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
   esac
   if [[ $provider != grok ]]; then
     adapter="${adapter_root}/adapters/${provider}/run.sh"
@@ -1941,11 +2007,10 @@ run_grok() {
   log "grok start kind=${kind} provider=${provider} repo=${repo} ref=${ref} turns=${turns} cwd=${cwd}"
   if (( grok_gh_token )); then
     # Only the bot's installation token, only into the container (see above).
-    timeout 40m env -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
+    agent_lock_unshared timeout 40m env -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
   else
-    timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
+    agent_lock_unshared timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
   fi
-  (( AGENT_LOCK_KEEP )) || agent_lock_release
   # Grok can run long enough for the installation token to expire. Refresh
   # before the caller pushes or comments.
   apply_factory_gh_app_token
@@ -4844,13 +4909,12 @@ step_build() {
       rc=0
       log "run-work-order --push ${order}"
       (
+        [[ -z $AGENT_LOCK_FD ]] || exec {AGENT_LOCK_FD}>&-
         cd "$dest"
         build_model=$(model_for_kind build)
         [[ -z $build_model ]] || export FACTORY_MODEL=$build_model
         GROK_MAX_TURNS=60 timeout 60m bash scripts/run-work-order.sh --push "$order"
       ) >"$wlog" 2>&1 || rc=$?
-      AGENT_LOCK_KEEP=0
-      agent_lock_release
       wdir=$(sed -n 's/^run-work-order: .* in //p' "$wlog" | head -n 1 || true)
       cost=""
       if [[ -n $wdir && -f ${wdir}.grok.json ]]; then
@@ -4858,6 +4922,9 @@ step_build() {
       fi
       ledger_append "$(date -u +%Y-%m-%dT%H:%M:%SZ)" build "$wo_repo" "$num" "1" "$cost" "exit-${rc}"
       refresh_counts
+      # Released after the ledger row, so the next holder counts this build.
+      AGENT_LOCK_KEEP=0
+      agent_lock_release
       if (( rc != 0 )); then
         log "run-work-order failed rc=${rc} for ${repo}#${num}; see ${wlog}"
         swap_factory_label "$repo" "$num" "factory:blocked" || true

@@ -7,8 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Optional `FACTORY_MODEL_BUILD`, `_FIX`, `_CONFLICT`, `_REVIEW`, `_TRIAGE`, `_PLAN` and `_FOREMAN` overrides. The watcher resolves one model per run, falling back to `FACTORY_MODEL`, and forwards it to the station as `FACTORY_MODEL` (and to `run-work-order.sh` for builds). The adapters do not change.
-- Opt-in `FACTORY_SINGLE_AGENT_RUN=1`: both lanes share one `flock` on `state/agent-run.lock`, held for every agent run including run-work-order builds. A wait longer than `FACTORY_AGENT_LOCK_WAIT` seconds (default 300) defers the job to the next cycle instead of failing it.
+- Optional `FACTORY_MODEL_BUILD`, `_FIX`, `_CONFLICT`, `_REVIEW`, `_TRIAGE`, `_PLAN` and `_FOREMAN` overrides. The watcher resolves one model per run, falling back to `FACTORY_MODEL`, and forwards it to the station as `FACTORY_MODEL`. Builds export it to `run-work-order.sh`, which forwards it into the builder container and passes it as `--model` to the opencode and Claude Code builders. CHANGELOG-only conflict resolution now runs the `FACTORY_PROVIDER` adapter as builder, like fix, so `FACTORY_MODEL_CONFLICT` applies. The adapters do not change.
+- Opt-in `FACTORY_SINGLE_AGENT_RUN=1`: both lanes share one `flock` on `state/agent-run.lock`, held for every agent run including run-work-order builds. A wait longer than `FACTORY_AGENT_LOCK_WAIT` seconds (default 300) defers the job to the next cycle instead of failing it. The ledger row is written before the lock is released, agent processes do not inherit the lock, and station containers are labelled `factory.station=1` so one left running by a watcher that died mid-run is stopped before the next run.
 - Both pass through `containers/watcher/compose.yaml` to both lanes and are documented there, in `.env.example` and in `scripts/watcher/README.md`. With neither set nothing changes. New `scripts/test-watch-model-per-kind.sh`; `scripts/test-watcher-compose.sh` gains assertions for the new variables, none changed (#617).
 
 ## 2026-12-09 (watcher counts only the latest run per check)
