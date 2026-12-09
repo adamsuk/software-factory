@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-09 (protect watcher and container code)
+
+### Changed
+
+- AGENTS.md §5 and `scripts/protected-paths.sh` now protect `scripts/watcher/**`, `scripts/watcher-preflight.sh`, `scripts/build-station-image.sh` and `containers/**`, so a PR touching them goes to the maintainer. New cases in `scripts/test-protected-paths.sh`, no existing assertion changed (#585).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
