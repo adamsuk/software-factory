@@ -183,4 +183,12 @@ two_lanes "$w2" 0
 [[ $(cat "$w2/b.out") == started && ! -e $w2/watch/state/agent-run.lock ]] || fail "FACTORY_SINGLE_AGENT_RUN=0 changed behaviour"
 pass "defaults unchanged: no lock, no defer"
 
+# The recheck after the lock wait and the lock release on failed builds.
+grep -Fq 'appeared while waiting for the agent run lock' "$root/scripts/watcher/watch.sh" || fail "no PAUSE recheck after the lock wait"
+grep -Fq 'after waiting for the agent run lock' "$root/scripts/watcher/watch.sh" || fail "no budget recheck after the lock wait"
+[[ $(grep -c 'AGENT_LOCK_KEEP=0' "$root/scripts/watcher/watch.sh") -ge 5 ]] || fail "failed foreman or rejected order does not release the lock"
+# Documented limits: conflict (Grok) and build (run-work-order) do not consume the model.
+grep -Fq 'CONFLICT` runs always use Grok' "$root/scripts/watcher/README.md" || fail "conflict limitation not documented"
+pass "lock recheck and release paths present"
+
 echo "all per-kind model and single-run tests passed"

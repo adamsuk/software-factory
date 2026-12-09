@@ -539,6 +539,22 @@ grok_job_available() {
       GROK_BLOCK=lock
       return 1
     fi
+    # The wait can be long: another lane may have used the budget or someone
+    # may have paused the factory meanwhile. Recheck before admitting the run.
+    refresh_counts
+    if [[ -e $PAUSE ]]; then
+      log "skip grok: ${PAUSE} appeared while waiting for the agent run lock"
+      agent_lock_release
+      GROK_BLOCK=pause
+      return 1
+    fi
+    left=$(slots_left)
+    if (( left < need )); then
+      log "skip grok: budget left=${left} need=${need} after waiting for the agent run lock"
+      agent_lock_release
+      GROK_BLOCK=budget
+      return 1
+    fi
   fi
   return 0
 }
@@ -4817,6 +4833,8 @@ step_build() {
         || [[ ! $wo_branch =~ ^factory/[0-9]+-[A-Za-z0-9._-]+$ ]] \
         || [[ -z $wo_title || -z $wo_tests ]]; then
         log "work order rejected for ${repo}#${num} (repo=${wo_repo} issue=${wo_issue} branch=${wo_branch})"
+        AGENT_LOCK_KEEP=0
+        agent_lock_release
         swap_factory_label "$repo" "$num" "factory:blocked" || true
         needs_scott "build-order-${slug}-${num}" \
           "${repo}#${num} work order at ${order} failed validation. Target was ${target}." || true
@@ -4894,6 +4912,8 @@ step_build() {
       continue
     else
       log "foreman run did not produce a work order for ${repo}#${num}"
+      AGENT_LOCK_KEEP=0
+      agent_lock_release
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
         "${repo}#${num} foreman run did not write ${order}." || true
