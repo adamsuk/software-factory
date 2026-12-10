@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `adapters/README.md` ("Local models (Ollama)"): `FACTORY_EGRESS_ALLOW_EXTRA` is read only by `containers/watcher/dind-setup.sh` (the Compose watcher). Added the steps for a shell-started watcher, which uses the Quadlet proxy: add the host to `containers/egress-proxy/allowlist.txt` (baked into the image), rebuild, restart `factory-egress-proxy.service` (#631).
 
+## 2026-12-10 (watcher records a red check before it starts a fix)
+
+### Added
+
+- The live watcher now runs `scripts/gate-issue.sh` before the CI fix path (`record_red_check` in `scripts/watcher/watch.sh`), so `<work-order>.red-record` gets one `<name> <new|seen-before> maintainer` line per red required check. A `new` failure still goes to the fix path while rounds remain; a `seen-before` failure (gate-issue reports `blocked` and no check is new) starts no second fix. If `gate-issue.sh` is missing or fails, or the branch is not `factory/<N>-*`, the fix path goes on as before. The 3-round cap is unchanged. New `scripts/test-watcher-red-record.sh` with fake gh output; no existing test changed (#227).
+
 ## 2026-12-09 (opencode builds use the operator's provider config)
 
 ### Fixed

@@ -4415,6 +4415,48 @@ ir_build_pack() {
   } > "$pack"
 }
 
+# Locate scripts/gate-issue.sh: beside the flat live copy, or in the repo tree.
+gate_issue_script() {
+  local dir candidate
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  for candidate in "${dir}/gate-issue.sh" "${dir}/../gate-issue.sh"; do
+    if [[ -f $candidate && -r $candidate ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Record a red required check before the CI fix path (#227). Writes a minimal
+# work order (repo, issue, branch, attempt) and runs gate-issue.sh on it, which
+# writes <order>.red-record ("<name> <new|seen-before> maintainer"). Returns 1
+# only when the result is blocked and every recorded red check is seen-before:
+# the same failure already had a fix, so no other fix starts. Anything else
+# (new failure, gate-issue unavailable or failing, branch not factory/<N>-*)
+# returns 0 and the fix path goes on. The 3-round cap is checked by the caller.
+# Args: repo branch attempt slug pr
+record_red_check() {
+  local repo=$1 branch=$2 attempt=$3 slug=$4 pr=$5
+  local issue script order out rec
+  [[ $branch =~ ^factory/([0-9]+)- ]] || return 0
+  issue=${BASH_REMATCH[1]}
+  script=$(gate_issue_script) || { log "red record skip ${repo}#${pr}: gate-issue.sh not found"; return 0; }
+  order="${STATE}/redorder-${slug}-${pr}.md"
+  printf '%s\n' "---" "repo: ${repo}" "issue: ${issue}" "issue_repo: ${repo}" \
+    "branch: ${branch}" "attempt: ${attempt}" "---" > "$order"
+  out=$(bash "$script" "$order" 2>>"${STATE}/gate-issue.err") || {
+    log "red record skip ${repo}#${pr}: gate-issue.sh failed"
+    return 0
+  }
+  rec="${order}.red-record"
+  log "red record ${repo}#${pr}: gate-issue ${out}"
+  if [[ $out == blocked && -s $rec ]] && ! grep -q ' new ' "$rec"; then
+    return 1
+  fi
+  return 0
+}
+
 step_fix_fallback() {
   # Grok job, 3 rounds per PR, within the day/week/loop caps.
   # Ordinary PRs: after a CodeRabbit fix request for this head, when 60
@@ -4543,6 +4585,10 @@ step_fix_fallback() {
     if (( DRY )); then
       note "DRY-RUN would grok-fix (${mode}$( (( sens )) && echo ", scoped to the PR's own files")) ${repo}#${pr} head ${GATE_SHORT} round $((rounds + 1))/3, then commit, push, and comment @coderabbitai full review"
       mark_grok_job "$repo" "$pr" 1
+      continue
+    fi
+    if [[ $mode == ci ]] && ! record_red_check "$repo" "$GATE_BRANCH" "$((rounds + 1))" "$slug" "$pr"; then
+      log "fix fallback skip ${repo}#${pr}: same failing check as a fix already tried (seen-before)"
       continue
     fi
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
