@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-10 (serialize audit triage per research-cycle parent)
+
+### Fixed
+
+- Two sub-issues of one research-cycle parent closing close together can no longer both triage and close that parent. The `triage` job in `.github/workflows/line-audit.yml` now runs in a per-parent concurrency group, and `scripts/audit-triage.sh` backs off (exit 0, no writes) when the parent is already closed. New cases in `scripts/test-audit-triage.sh`; none changed (#266).
+
 ## 2026-12-09 (opencode builds use the operator's provider config)
 
 ### Fixed
