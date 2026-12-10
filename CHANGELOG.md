@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-09 (opencode builds use the operator's provider config)
+
+### Fixed
+
+- An opencode build now sees the operator's `OPENCODE_CONFIG_CONTENT`, so a build can run on a keyless LAN Ollama. `run_opencode_builder` in `scripts/run-work-order.sh` keeps only that config's provider and model keys (`$schema`, `provider`, `model`, `small_model`, `enabled_providers`, `disabled_providers`) and applies the builder's `permission` and `autoupdate` on top, so the deny rules cannot be loosened. Anything that is not a JSON object stops the build before opencode starts, without printing it. The merged config reaches the builder container by name (`--env OPENCODE_CONFIG_CONTENT`), never on argv. New cases in `scripts/test-run-work-order.sh` and `scripts/test-run-work-order-container.sh`; none changed (#628).
+
 ## 2026-12-09 (station 07 release procedure)
 
 ### Added
