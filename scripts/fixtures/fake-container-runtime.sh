@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
       fi
       shift 2 ;;
     --workdir) workdir=$2; shift 2 ;;
-    --volume | --tmpfs | --network | --user | --userns | --cap-drop | --security-opt) shift 2 ;;
+    --volume | --tmpfs | --network | --user | --userns | --cap-drop | --security-opt | --label) shift 2 ;;
     -*) echo "fake-container-runtime: unknown option $1" >&2; exit 125 ;;
     *) break ;;
   esac
