@@ -440,6 +440,21 @@ assert_contains "$argv" " --network factory-egress-test " "opencode's container 
 assert_eq "${container_cmd[${#container_cmd[@]}-1]}" "factory-bench:test"
 unset CLAUDE_CODE_OAUTH_TOKEN OPENCODE_API_KEY
 
+# The opencode builder's config goes in by name only (#628); other back-ends never get it.
+tname="opencode-config-by-name"
+# shellcheck disable=SC2089 # JSON text, not shell words
+OPENCODE_CONFIG_CONTENT='{"provider":{"ollama":{"options":{"apiKey":"sentinel-628"}}}}'
+# shellcheck disable=SC2090 # exported as one string on purpose
+export OPENCODE_CONFIG_CONTENT
+build_container_command "$clone" "$fenced_order" opencode
+argv=$(printf '%s ' "${container_cmd[@]}")
+assert_contains "$argv" " --env OPENCODE_CONFIG_CONTENT " "opencode's config is not forwarded by name"
+assert_not_contains "$argv" "sentinel-628" "the opencode config value is on the runtime argv"
+build_container_command "$clone" "$fenced_order" claude
+argv=$(printf '%s ' "${container_cmd[@]}")
+assert_not_contains "$argv" "OPENCODE_CONFIG_CONTENT" "claude's container gets the opencode config"
+unset OPENCODE_CONFIG_CONTENT
+
 tname="every-backend-wrapped"
 main_src=$(declare -f main)
 # shellcheck disable=SC2016  # literal source text, not expansion

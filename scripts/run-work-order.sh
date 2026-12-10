@@ -775,6 +775,10 @@ build_container_command() {
   for name in "$@"; do
     [[ -z ${!name:-} ]] || container_cmd+=(--env "$name")
   done
+  # The opencode builder's config, by name (#628): run_opencode_builder sets it
+  # at launch, merged from the operator's config and its own deny rules, so the
+  # value (which may hold a provider key) never reaches argv.
+  [[ "$backend" != opencode ]] || container_cmd+=(--env OPENCODE_CONFIG_CONTENT)
   # The builder's model (#617): the watcher sets FACTORY_MODEL from
   # FACTORY_MODEL_BUILD. By name, like the credentials; unset keeps the
   # back-end's own default.
@@ -814,8 +818,22 @@ run_opencode_builder() {
       read: {"*": "allow", ($s): "deny", ($s + "/**"): "deny"},
       bash: {"*": "allow", "git push*": "deny", "gh": "deny", "gh *": "deny", "*factory-secrets*": "deny"}
     }}')
+  # The operator's OPENCODE_CONFIG_CONTENT (#628), such as a LAN Ollama
+  # provider, is kept for its provider and model keys only: permission, agent,
+  # mode, tools, mcp and the rest are dropped, and the builder's own keys are
+  # applied on top, so it can add a model but never loosen the deny rules. Read
+  # from the environment, never argv. Not JSON, or not an object: stop, without
+  # printing the value.
+  if [[ -n ${OPENCODE_CONFIG_CONTENT:-} ]]; then
+    perm=$(jq -nc --argjson p "$perm" '
+      env.OPENCODE_CONFIG_CONTENT | fromjson
+      | if type == "object" then . else error("not an object") end
+      | with_entries(select(.key | IN("$schema", "provider", "model", "small_model", "enabled_providers", "disabled_providers")))
+      | . + $p' 2> /dev/null) \
+      || die 2 "OPENCODE_CONFIG_CONTENT is not a JSON object; not starting opencode"
+  fi
   # shellcheck disable=SC2016  # $1.."$3" below expand in the inner bash -c, not this script
-  "${container_cmd[@]}" \
+  OPENCODE_CONFIG_CONTENT="$perm" "${container_cmd[@]}" \
     env -u GH_TOKEN -u GITHUB_TOKEN \
     -u GH_ENTERPRISE_TOKEN \
     -u GITHUB_ENTERPRISE_TOKEN \
@@ -834,7 +852,6 @@ run_opencode_builder() {
     -u GIT_ASKPASS -u SSH_AUTH_SOCK \
     env -u GH_TOKEN -u GITHUB_TOKEN \
     GH_CONFIG_DIR="$gh_config_dir" GIT_TERMINAL_PROMPT=0 \
-    OPENCODE_CONFIG_CONTENT="$perm" \
     bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
       cd "$1" && exec "$2" run --format json "${m[@]}" --file "$3" \
       "Carry out the attached rules and work order. Do not push or call gh."' \
