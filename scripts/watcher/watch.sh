@@ -1137,7 +1137,13 @@ merge_gate() {
   # only stops a duplicate comment; it does not skip this check. A failed
   # read is retryable and is not treated as ready.
   if (( ready )); then
-    ir_pass_still_blocked "$repo" "$pr" "$GATE_SHA" "$reviews" || pass_rc=$?
+    local dismissable=0
+    if [[ $GATE_MERGE == BLOCKED && $(cr_changes_block "$reviews") == bot ]]; then
+      dismissable=1
+    elif [[ ${RECHECK_AFTER_DISMISS:-} == "${repo}#${pr}" ]]; then
+      dismissable=1
+    fi
+    ir_pass_still_blocked "$repo" "$pr" "$GATE_SHA" "$reviews" "$dismissable" || pass_rc=$?
     if (( pass_rc == 2 )); then
       GATE_DECISION=no
       GATE_REASON="could not verify open review findings on ${GATE_SHORT}"
@@ -2695,7 +2701,9 @@ step_merge() {
       else
         drop_gate_reads "$repo" "$pr"
         rc=0
+        RECHECK_AFTER_DISMISS="${repo}#${pr}"
         merge_gate "$repo" "$pr" || rc=$?
+        RECHECK_AFTER_DISMISS=""
         log "PR ${repo}#${pr} recheck gate=${GATE_DECISION} ${GATE_REASON} sha=${GATE_SHORT} rc=${rc}"
         if (( rc == 0 )); then
           do_merge "$repo" "$pr" "$GATE_SHA" "$GATE_BODY" || log "merge error ${repo}#${pr}"
@@ -4834,14 +4842,14 @@ EOF
 # review on this head blocks, from any reviewer. 2 when the read failed.
 # Does not look at the posted-comment marker and does not fetch reviews again.
 ir_pass_still_blocked() {
-  local repo=$1 pr=$2 sha=$3 reviews_jsonl=$4
+  local repo=$1 pr=$2 sha=$3 reviews_jsonl=$4 dismissable=${5:-0}
   local reviews_json payload block rc=0
   sha_ok "$sha" || return 2
   reviews_json=$(mktemp) || return 2
   payload=$(mktemp) || { rm -f "$reviews_json"; return 2; }
   block=$(mktemp) || { rm -f "$reviews_json" "$payload"; return 2; }
   if [[ -s ${reviews_jsonl:-} ]]; then
-    if ! jq -s '
+    if ! jq -s --argjson dismiss "$( ((dismissable)) && echo true || echo false )" '
       map({
         user: {login: (if (.user | type) == "object" then (.user.login // "") else (.user // "" | tostring) end)},
         state: (.state // ""),
@@ -4849,6 +4857,15 @@ ir_pass_still_blocked() {
         body: (.body // ""),
         outdated: (.outdated == true)
       })
+      # A coderabbitai[bot] CHANGES_REQUESTED review is never a blocker on this
+      # read: the watcher dismisses those (section 10) and re-checks, and with
+      # no ruleset GitHub reports CLEAN. When GitHub is BLOCKED by them, or on
+      # the re-check after the dismiss, body-less COMMENTED reviews carry no
+      # finding either. Open threads and comments still block via the payload.
+      | map(select((.user.login == "coderabbitai[bot]" and .state == "CHANGES_REQUESTED") | not))
+      | if $dismiss then
+          map(select(((.state | ascii_upcase) == "COMMENTED" and ((.body // "") | gsub("[[:space:]]+"; "") | length) == 0) | not))
+        else . end
     ' "$reviews_jsonl" >"$reviews_json"; then
       rm -f "$reviews_json" "$payload" "$block"
       return 2

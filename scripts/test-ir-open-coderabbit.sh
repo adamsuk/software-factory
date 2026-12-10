@@ -1113,6 +1113,7 @@ case_reply_uses_root_id() {
   ir_blocking_findings "$HEAD" "$norm" > "$work/${name}.block.json"
   jq -e 'length == 1 and .[0].id == "101"' "$work/${name}.block.json" >/dev/null \
     || fail "$name ($LANE_NAME): reply target is not the top-level comment id: $(cat "$work/${name}.block.json")"
+  cp "$work/${name}.block.json" "$work/${name}.${LANE_NAME}.json"
 }
 
 for fn in \
