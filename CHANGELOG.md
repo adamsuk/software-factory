@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `docs/stations/07-release.md`: the station 07 release procedure. Input `factory:release`, Scott approves production, the approval comment records approver, environment name and deployment id, a successful deploy hands a `factory:done` candidate to 08 Observe, and a failed approval or deploy sets `factory:blocked` with a comment naming why and who must act. Links the rollback runbook. Docs only (#607).
 
+## 2026-12-09 (station 05 review page)
+
+### Added
+
+- `docs/stations/05-review.md`: station 05 Review's owner, input, output, labels, depth rule, open-PR cap, success metrics (with the script for each) and definition of done, linking to the briefs and scripts (#605).
+
 ## 2026-12-09 (watcher counts only the latest run per check)
 
 ### Fixed
