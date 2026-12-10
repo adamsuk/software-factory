@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-10 (independent review refuses PASS while CodeRabbit findings stay open)
+
+### Fixed
+
+- A saved independent-review PASS is rewritten before its comment is posted when a CodeRabbit review thread on the current head is unresolved and not outdated, or a CodeRabbit review on that head is COMMENTED or CHANGES_REQUESTED with a substantive body. The verdict becomes FIX when those findings are small and in scope, or ESCALATE when a person is needed or the read fails. The comment lists each finding once, the model's own fix entries stay, and an outdated thread does not by itself block PASS. `merge_gate` and the 3-round fix cap are unchanged. New `scripts/test-ir-open-coderabbit-v2.sh` (#451).
+
 ## 2026-12-10 (station image installs ripgrep)
 
 ### Fixed

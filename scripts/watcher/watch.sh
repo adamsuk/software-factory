@@ -54,7 +54,11 @@
 # review of the whole PR diff vs base, with the linked work order or issue,
 # CI results, and CodeRabbit's open threads as untrusted data. Verdict PASS,
 # FIX (list of findings), or ESCALATE, saved in ireview-result-*.json, posted
-# as a short comment (no @ mentions), marker ireview-*, counted in the ledger
+# as a short comment (no @ mentions). A saved PASS is rewritten to FIX or
+# ESCALATE before that comment when a CodeRabbit thread on this head is
+# unresolved and not outdated, or a CodeRabbit review on this head
+# (COMMENTED or CHANGES_REQUESTED) has a substantive body. The marker is
+# ireview-*, counted in the ledger
 # and Grok caps; out of budget means wait. The script scope check on
 # CodeRabbit commits forces ESCALATE without Grok. (3) merge_gate: ready only
 # when checks are green AND the verdict on this head is PASS. CodeRabbit
@@ -2958,8 +2962,10 @@ query($owner:String!,$name:String!,$number:Int!){
         pageInfo { hasNextPage endCursor }
         nodes {
           isResolved
+          isOutdated
           path
           comments(first:30) {
+            pageInfo { hasNextPage }
             nodes { author { login } body createdAt path }
           }
         }
@@ -2988,6 +2994,7 @@ EOF
           path: (.path // $t.path // ""),
           author: (.author.login // ""),
           createdAt: (.createdAt // ""),
+          isOutdated: ($t.isOutdated == true),
           body: (.body // "" | if length > 20000 then .[0:20000] + "\n[truncated]" else . end)
         }
     ]
@@ -4176,6 +4183,14 @@ step_independent_review() {
     fi
     result_file=$(ir_result_file "$repo" "$pr" "$GATE_SHA")
     if [[ -s $result_file ]]; then
+      # Recheck a PASS that has not been posted yet. An already-posted comment
+      # keeps the saved verdict, so the file and the comment stay the same.
+      if [[ ! -e ${STATE}/ireview-posted-${slug}-${pr}-${GATE_SHA} ]]; then
+        if ! ir_apply_open_coderabbit "$repo" "$pr" "$GATE_SHA" "$result_file"; then
+          log "independent review CodeRabbit guard failed ${repo}#${pr}"
+          continue
+        fi
+      fi
       ir_post_comment "$repo" "$pr" "$GATE_SHA" || log "independent review comment failed ${repo}#${pr}"
       continue
     fi
@@ -4261,6 +4276,12 @@ step_independent_review() {
     fi
     (( ir_rc != 0 )) && log "independent review grok rc=${ir_rc} ${repo}#${pr}"
     ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA"
+    # Refuse PASS while CodeRabbit findings on this head are still open.
+    # Does not reply on those threads and does not change merge_gate.
+    if ! ir_apply_open_coderabbit "$repo" "$pr" "$GATE_SHA" "$result_file"; then
+      log "independent review CodeRabbit guard failed ${repo}#${pr}"
+      continue
+    fi
     ir_post_comment "$repo" "$pr" "$GATE_SHA" || log "independent review comment failed ${repo}#${pr}"
     note "independent review ${repo}#${pr} $(jq -r '.verdict' "$result_file") head ${GATE_SHORT}"
     continue
@@ -4346,6 +4367,270 @@ ir_save_result() {
      escalate: [(.escalate // [])[] | tostring | .[0:400]][0:6],
      sha: $sha, at: $at}
     + (if (.raw | type) == "string" then {raw: .raw} else {} end)' <<< "$obj" > "$dest"
+}
+
+# One line, spaces collapsed. Used for CodeRabbit finding text.
+ir_one_line() {
+  printf '%s' "${1-}" | tr '\r\n\t' '   ' | sed -E 's/ +/ /g; s/^ //; s/ $//'
+}
+
+# 0 when the finding needs a person (protected path, secret, weakened test,
+# lockfile, or CI). Anything else is a small in-scope fix.
+ir_text_needs_person() {
+  local text=${1-}
+  [[ -n $text ]] || return 1
+  printf '%s\n' "$text" | grep -Eiq \
+    -e '\bsecrets?\b' \
+    -e '\bcredentials?\b' \
+    -e 'private key' \
+    -e 'protected path' \
+    -e 'needs a person' \
+    -e 'needs the maintainer' \
+    -e 'weaken(ed|ing)? (an |a |the )?test' \
+    -e 'test(s)? (was |were )?weakened' \
+    -e '\blockfiles?\b' \
+    -e 'AGENTS\.md' \
+    -e 'CODEOWNERS' \
+    -e '[.]github/workflows' \
+    -e '[.]github/factory[.]yml' \
+    -e '[.]coderabbit[.]yaml' \
+    -e '(^|[^A-Za-z0-9_])agents/' \
+    -e 'package-lock[.]json' \
+    -e 'pnpm-lock[.]yaml' \
+    -e 'yarn[.]lock' \
+    -e 'poetry[.]lock' \
+    -e 'Cargo[.]lock' \
+    -e 'Gemfile[.]lock' \
+    -e 'go[.]sum' \
+    -e 'composer[.]lock' \
+    -e 'Pipfile[.]lock' \
+    -e 'uv[.]lock'
+}
+
+# Append one finding line to the fix or escalate JSONL file. No list cap:
+# every outstanding finding is kept, and the caller keeps the model's lines.
+ir_record_finding() {
+  local text=$1 person=$2 fix_file=$3 esc_file=$4 dest
+  text=$(ir_one_line "$text")
+  [[ -n $text ]] || return 0
+  if ((${#text} > 400)); then
+    text=${text:0:400}
+  fi
+  if [[ $person == 1 ]]; then
+    dest=$esc_file
+  else
+    dest=$fix_file
+  fi
+  jq -nc --arg t "$text" '$t' >> "$dest"
+}
+
+# 0 when the thread page fetch_unresolved_threads just wrote is incomplete
+# or not a pull-request payload. A missing field that means "another page"
+# refuses PASS; an explicit hasNextPage of false does not.
+ir_cr_threads_truncated() {
+  local raw=$1 ans
+  # Missing hasNextPage is incomplete: a short read must not leave PASS in place.
+  ans=$(jq -r '
+    if (.data.repository.pullRequest == null) then "yes"
+    elif (.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage != false) then "yes"
+    elif any(.data.repository.pullRequest.reviewThreads.nodes[]?;
+             (.comments.pageInfo.hasNextPage != false)) then "yes"
+    else "no" end
+  ' "$raw" 2>/dev/null) || ans=yes
+  [[ $ans == yes ]]
+}
+
+# CodeRabbit reviews on this head, one JSON array on stdout.
+# The merge_gate review cache has no body, so this read is separate.
+# A failure refuses PASS only; it does not change merge_gate.
+ir_fetch_head_cr_reviews() {
+  local repo=$1 pr=$2 dest lines
+  dest="${CYCLE_DIR}/ir-cr-review-bodies-$(repo_slug "$repo")-${pr}.json"
+  if ! timeout 120 gh api --paginate "repos/${repo}/pulls/${pr}/reviews" \
+    --jq '.[] | {user: (if (.user | type) == "object" then (.user.login // "") else (.user // "") end), state: (.state // ""), commit_id: (.commit_id // ""), body: (.body // "")}' \
+    >"$dest" 2>"${dest}.err"; then
+    log "CodeRabbit review read failed ${repo}#${pr}: $(redact <"${dest}.err" | tr '\n' ' ')"
+    return 1
+  fi
+  if [[ -s $dest ]] && jq -e 'type == "array"' "$dest" >/dev/null 2>&1; then
+    lines="${dest}.lines"
+    if ! jq -c '.[]?' "$dest" > "$lines"; then
+      rm -f "$lines"
+      return 1
+    fi
+    mv "$lines" "$dest"
+  fi
+  if [[ ! -s $dest ]]; then
+    printf '[]\n'
+    return 0
+  fi
+  jq -s '.' "$dest"
+}
+
+# $1 dest, $2 FIX or ESCALATE, $3 summary, $4 fix JSON array, $5 escalate JSON
+# array. Existing fix and escalate entries stay in front. Returns 0 only when
+# the file's verdict is the new one.
+ir_rewrite_refused_pass() {
+  local dest=$1 verdict=$2 summary=$3 fix=$4 esc=$5 tmp
+  if ((${#summary} > 600)); then
+    summary=${summary:0:600}
+  fi
+  tmp=$(mktemp "${dest}.XXXXXX") || return 1
+  if ! jq -c --arg v "$verdict" --arg summary "$summary" --argjson fix "$fix" --argjson esc "$esc" '
+    .verdict = $v
+    | .summary = $summary
+    | .fix = ((.fix // []) + $fix)
+    | .escalate = ((.escalate // []) + $esc)
+  ' "$dest" > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  if ! mv "$tmp" "$dest"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  [[ $(jq -r '.verdict // ""' "$dest" 2>/dev/null) == "$verdict" ]]
+}
+
+# After ir_save_result, before ir_post_comment. PASS stays only when this head
+# has no unresolved, not-outdated CodeRabbit thread and no substantive
+# CodeRabbit COMMENTED or CHANGES_REQUESTED review. Outdated threads do not
+# count. FIX and ESCALATE are left as the model wrote them. A failed read
+# refuses PASS (ESCALATE) and does not change any other gate. Does not post
+# replies into CodeRabbit threads.
+ir_apply_open_coderabbit() {
+  local repo=$1 pr=$2 sha=$3 dest=$4
+  local verdict threads_out reviews_out threads_ok reviews_ok
+  local read_fail incomplete raw fix_file esc_file row path body line text person outdated
+  local added_fix added_esc fix_n esc_n base prefix summary new_verdict why
+  [[ -s ${dest:-} ]] || return 1
+  verdict=$(jq -r '.verdict // ""' "$dest" 2>/dev/null) || verdict=""
+  if [[ $verdict != PASS ]]; then
+    [[ -n $verdict ]] || return 1
+    return 0
+  fi
+  if ! sha_ok "$sha" || [[ -z ${CYCLE_DIR:-} || ! -d ${CYCLE_DIR} ]]; then
+    why="CodeRabbit: could not read reviews or threads on this head; refusing PASS."
+    summary="Could not read CodeRabbit reviews or threads on this head; refusing PASS."
+    base=$(jq -r '.summary // ""' "$dest" 2>/dev/null || true)
+    [[ -n $base ]] && summary="${summary} ${base}"
+    ir_rewrite_refused_pass "$dest" ESCALATE "$summary" '[]' "$(jq -nc --arg t "$why" '[$t]')" || return 1
+    return 0
+  fi
+
+  threads_ok=0
+  reviews_ok=0
+  read_fail=0
+  incomplete=0
+  threads_out=""
+  reviews_out=""
+  if threads_out=$(fetch_unresolved_threads "$repo" "$pr"); then
+    threads_ok=1
+  else
+    threads_out=""
+  fi
+  if reviews_out=$(ir_fetch_head_cr_reviews "$repo" "$pr"); then
+    reviews_ok=1
+  else
+    reviews_out=""
+  fi
+  if (( threads_ok == 0 || reviews_ok == 0 )); then
+    read_fail=1
+  fi
+  if (( threads_ok )); then
+    raw="${CYCLE_DIR}/threads-$(repo_slug "$repo")-${pr}.json"
+    if [[ ! -s ${raw:-} ]] || ir_cr_threads_truncated "$raw"; then
+      incomplete=1
+    fi
+  fi
+
+  fix_file="${CYCLE_DIR}/ir-open-fix-$(repo_slug "$repo")-${pr}.jsonl"
+  esc_file="${CYCLE_DIR}/ir-open-esc-$(repo_slug "$repo")-${pr}.jsonl"
+  : > "$fix_file"
+  : > "$esc_file"
+
+  if (( threads_ok )) && [[ -n $threads_out ]]; then
+    while IFS= read -r row; do
+      [[ -n $row ]] || continue
+      # A row we cannot parse is kept (not treated as outdated).
+      outdated=$(jq -r 'if .isOutdated == true then "yes" else "no" end' <<< "$row" 2>/dev/null) || outdated=no
+      if [[ $outdated == yes ]]; then
+        continue
+      fi
+      path=$(jq -r '.path // ""' <<< "$row" 2>/dev/null) || path=""
+      body=$(jq -r '.body // ""' <<< "$row" 2>/dev/null) || body=""
+      line=$(ir_one_line "$body")
+      if [[ -z $line ]]; then
+        line="unresolved CodeRabbit review thread"
+      fi
+      if [[ -n $path ]]; then
+        text="CodeRabbit: ${path}: ${line}"
+      else
+        text="CodeRabbit: ${line}"
+      fi
+      person=0
+      if [[ -n $path ]] && path_is_protected "$path" modified; then
+        person=1
+      fi
+      if ir_text_needs_person "$text"; then
+        person=1
+      fi
+      ir_record_finding "$text" "$person" "$fix_file" "$esc_file" || return 1
+    done < <(jq -c '.[]?' <<< "$threads_out" 2>/dev/null || true)
+  fi
+
+  if (( reviews_ok )) && [[ -n $reviews_out ]]; then
+    while IFS= read -r row; do
+      [[ -n $row ]] || continue
+      line=$(ir_one_line "$(jq -r '.body // ""' <<< "$row")")
+      [[ -n $line ]] || continue
+      text="CodeRabbit review ($(jq -r '.state // ""' <<< "$row")): ${line}"
+      person=0
+      if ir_text_needs_person "$text"; then
+        person=1
+      fi
+      ir_record_finding "$text" "$person" "$fix_file" "$esc_file" || return 1
+    done < <(jq -c --arg sha "$sha" '
+      def login:
+        if (.user | type) == "object" then (.user.login // "") else (.user // "") end;
+      .[]?
+      | select(login | test("coderabbit"; "i"))
+      | select((.commit_id // "") == $sha)
+      | select(.state == "COMMENTED" or .state == "CHANGES_REQUESTED")
+      | select(((.body // "") | gsub("[[:space:]]+"; "") | length) > 0)
+    ' <<< "$reviews_out" 2>/dev/null || true)
+  fi
+
+  if (( read_fail )); then
+    ir_record_finding "CodeRabbit: could not read reviews or threads on this head; refusing PASS." 1 "$fix_file" "$esc_file" || return 1
+  elif (( incomplete )); then
+    ir_record_finding "CodeRabbit: review thread list was incomplete; refusing PASS." 1 "$fix_file" "$esc_file" || return 1
+  fi
+
+  added_fix=$(jq -s '.' "$fix_file") || return 1
+  added_esc=$(jq -s '.' "$esc_file") || return 1
+  fix_n=$(jq -r 'length' <<< "$added_fix")
+  esc_n=$(jq -r 'length' <<< "$added_esc")
+  if (( read_fail == 0 && incomplete == 0 && fix_n == 0 && esc_n == 0 )); then
+    return 0
+  fi
+  if (( esc_n > 0 )); then
+    new_verdict=ESCALATE
+  else
+    new_verdict=FIX
+  fi
+  base=$(jq -r '.summary // ""' "$dest" 2>/dev/null || true)
+  if (( read_fail )); then
+    prefix="Could not read CodeRabbit reviews or threads on this head; refusing PASS."
+  elif (( incomplete )); then
+    prefix="CodeRabbit review threads on this head were incomplete; refusing PASS."
+  else
+    prefix="Outstanding CodeRabbit findings on this head block PASS."
+  fi
+  summary="${prefix} ${base}"
+  ir_rewrite_refused_pass "$dest" "$new_verdict" "$summary" "$added_fix" "$added_esc" || return 1
+  log "independent review ${repo}#${pr}: PASS refused (${new_verdict}) on ${sha:0:7}"
+  return 0
 }
 
 # Posts the saved verdict once per head (marker ireview-posted-*). No @ mentions.
