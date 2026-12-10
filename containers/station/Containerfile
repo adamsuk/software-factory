@@ -38,6 +38,11 @@ ARG CLAUDE_CODE_VERSION
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
   && npm cache clean --force
 
+# opencode, for FACTORY_PROVIDER=opencode (#596), pinned like the CLI above.
+ARG OPENCODE_VERSION
+RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" \
+  && npm cache clean --force
+
 # No credentials, no user config: the runner mounts a tmpfs HOME and forwards
 # the provider credential and a GitHub token by name at start.
 ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
