@@ -443,9 +443,12 @@ refresh_counts() {
   fi
   RUNS_WEEK=$(count_ledger "$count_from" "$TODAY_UTC")
   RUNS_TODAY=$(count_ledger "$TODAY_UTC" "$TODAY_UTC")
-  # One build per build-lane cycle. Day and week caps still come from the budget.
+  # The build lane takes .max_builds_per_cycle (default 1, non-numbers 1)
+  # instead of .max_runs_per_loop. Builds stay serial. Day and week caps still
+  # come from the budget.
   if [[ $LANE == build ]]; then
-    LOOP_CAP=1
+    LOOP_CAP=$(jq -r '.max_builds_per_cycle // 1' "$BUDGET" 2>/dev/null || echo 1)
+    [[ $LOOP_CAP =~ ^[0-9]+$ ]] || LOOP_CAP=1
   fi
 }
 
