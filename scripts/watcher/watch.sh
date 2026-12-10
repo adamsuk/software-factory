@@ -100,9 +100,7 @@
 # dismissed. A protected PR that goes to the maintainer stays with the maintainer. A failed
 # dismiss is reported to the maintainer.
 # FIX goes to the fix path: ordinary PRs get @coderabbitai fix comments, then
-# Grok fallback; sensitive PRs go straight to scoped Grok. Review-comment
-# repairs stop at REVIEW_COMMENT_FIX_ROUNDS (5). Failing-CI repairs stop at
-# CI_FIX_ROUNDS (3). Those two counters are separate.
+# Grok fallback; sensitive PRs go straight to scoped Grok; 3 rounds per PR.
 # ESCALATE goes to the maintainer (needs_scott). Exception (maintainer 27 Oct 16:34):
 # factory/ PRs that close an issue in .merge_protected_issues of the budget
 # file (same repo) merge on PASS + green + CLEAN even when sensitive.
@@ -128,8 +126,7 @@
 #   crstall-<repo>-<N>-<short head>  no review an hour after full review; event sent
 #   crconflict-sens-<repo>-<N>-<head>-<base>  needs-scott: sensitive PR is DIRTY
 #   fixscope-<repo>-<N>-<head>       needs-scott: scoped Grok fix rejected
-#   ci-rounds-<repo>-<N>             failing-CI fix rounds (cap CI_FIX_ROUNDS)
-#   review-rounds-<repo>-<N>         review-comment fix rounds (cap REVIEW_COMMENT_FIX_ROUNDS)
+#   rounds-<repo>-<N>
 #   review-result-<repo>-<N>-<head>  legacy CodeRabbit-commit review (scope CONCERNS)
 #   ireview-<repo>-<N>-<head>        independent Grok review started on this head
 #   ireview-result-<repo>-<N>-<head>.json  {verdict PASS|FIX|ESCALATE, summary, fix, dismissed, escalate}
@@ -193,12 +190,6 @@ source "$factory_env_file"
 ROOT="$FACTORY_WATCH_ROOT"
 STATE="${ROOT}/state"
 WORK="${ROOT}/work"
-# Review-comment repairs and failing-CI repairs do not share a counter.
-# CI_FIX_ROUNDS caps mode=ci, report_ci_failure, and the cifix-* path.
-# REVIEW_COMMENT_FIX_ROUNDS caps mode=review, step_cr_fix_comment, and
-# independent-review or reviewer-thread repairs.
-CI_FIX_ROUNDS=3
-REVIEW_COMMENT_FIX_ROUNDS=5
 ORDERS="${ROOT}/orders"
 # main (default) or build. Build is a second process with its own lock and log.
 LANE=${LANE:-main}
@@ -2324,9 +2315,9 @@ report_ci_failure() {
   local repo=$1 pr=$2 slug rounds marker msg why=""
   slug=$(repo_slug "$repo")
   sha_ok "$GATE_SHA" || return 0
-  rounds=$(read_rounds "${STATE}/ci-rounds-${slug}-${pr}")
-  if (( rounds >= CI_FIX_ROUNDS )); then
-    why="CI fix rounds used (${rounds}/${CI_FIX_ROUNDS})"
+  rounds=$(read_rounds "${STATE}/rounds-${slug}-${pr}")
+  if (( rounds >= 3 )); then
+    why="fix rounds used (${rounds}/3)"
   elif pr_is_lockfile_only "$repo" "$pr"; then
     why="dependabot or lockfile-only PR, so no automatic fix"
   elif [[ $GATE_PROTECTED != n && $GATE_PROTECTED != y ]]; then
@@ -2335,7 +2326,7 @@ report_ci_failure() {
     why="unsafe branch name, so no automatic fix"
   fi
   if [[ -z $why ]]; then
-    msg="failing CI: ${repo}#${pr} head ${GATE_SHORT} (${GATE_CHECKS}). Not ready for review or merge; routed to the Grok fix path (round $((rounds + 1))/${CI_FIX_ROUNDS}$(pr_is_sensitive "$repo" "$pr" && echo ", limited to the PR's own files"))."
+    msg="failing CI: ${repo}#${pr} head ${GATE_SHORT} (${GATE_CHECKS}). Not ready for review or merge; routed to the Grok fix path (round $((rounds + 1))/3$(pr_is_sensitive "$repo" "$pr" && echo ", limited to the PR's own files"))."
   else
     msg="blocked by failing CI: ${repo}#${pr} head ${GATE_SHORT} (${GATE_CHECKS}); ${why}. Not ready for review or merge."
   fi
@@ -3566,8 +3557,7 @@ step_cr_conflict_comment() {
 step_cr_fix_comment() {
   # Comment action. Does not use the grok slot. Ordinary PRs only: sensitive
   # PRs (pr_is_sensitive) go straight to step_fix_fallback (Grok, scoped).
-  # Each new comment counts as one review-comment fix round
-  # (REVIEW_COMMENT_FIX_ROUNDS). It does not count as a failing-CI round.
+  # Each new comment counts as one fix round.
   # While autopilot is on, only after the head commit is at least 60 minutes old.
   local item repo pr rc slug rounds_file rounds marker crc
   for item in "${PR_IDS[@]}"; do
@@ -3591,11 +3581,11 @@ step_cr_fix_comment() {
       log "crfix skip ${repo}#${pr}: missing head sha"
       continue
     fi
-    rounds_file="${STATE}/review-rounds-${slug}-${pr}"
+    rounds_file="${STATE}/rounds-${slug}-${pr}"
     rounds=$(read_rounds "$rounds_file")
-    if (( rounds >= REVIEW_COMMENT_FIX_ROUNDS )); then
+    if (( rounds >= 3 )); then
       needs_scott "fixcap-${slug}-${pr}" \
-        "$(printf '%s\n' "${repo}#${pr} has had ${rounds} review-comment fix rounds and the independent review of head ${GATE_SHA} is still FIX. Needs a person." "$(ir_list_text "$repo" "$pr" "$GATE_SHA" fix)")" || true
+        "$(printf '%s\n' "${repo}#${pr} has had ${rounds} fix rounds and the independent review of head ${GATE_SHA} is still FIX. Needs a person." "$(ir_list_text "$repo" "$pr" "$GATE_SHA" fix)")" || true
       continue
     fi
     marker="crfix-${slug}-${pr}-${GATE_SHA}"
@@ -3618,10 +3608,10 @@ step_cr_fix_comment() {
     comment_pr "$repo" "$pr" '@coderabbitai fix comments' "$marker" || crc=$?
     if (( crc == 0 )); then
       if (( DRY )); then
-        note "DRY-RUN would count crfix round $((rounds + 1))/${REVIEW_COMMENT_FIX_ROUNDS} for ${repo}#${pr} ${GATE_SHORT}"
+        note "DRY-RUN would count crfix round $((rounds + 1))/3 for ${repo}#${pr} ${GATE_SHORT}"
       elif [[ -e ${STATE}/${marker} ]]; then
         printf '%s\n' $((rounds + 1)) > "$rounds_file"
-        note "crfix counted round $((rounds + 1))/${REVIEW_COMMENT_FIX_ROUNDS} for ${repo}#${pr} ${GATE_SHORT}"
+        note "crfix counted round $((rounds + 1))/3 for ${repo}#${pr} ${GATE_SHORT}"
       fi
     elif (( crc != 2 )); then
       log "crfix comment failed ${repo}#${pr}"
@@ -4388,7 +4378,7 @@ end
         position: (if ($st != null and $st.outdated) then null else $c.position end),
         resolved: (if $st == null then false else $st.resolved end),
         path: ($c.path // ""),
-        id: ($c.id // null)
+        id: ($c.in_reply_to_id // $c.id // null)
       }
   ] as $c
 | (flat_pages($reviews)) as $review_pages
@@ -4418,8 +4408,9 @@ end
 # still blocks. That body is split into its actionable list items before the
 # 240-character cut; a body with fewer than two list items stays one finding.
 # A disposition reply already posted on the thread is not itself a finding.
-# Each thread or comment finding carries its path and the comment databaseId
-# to reply to (in_reply_to), plus the bodies already on that thread. Open
+# Each thread or comment finding carries its path and the top-level comment
+# databaseId to reply to (in_reply_to; GitHub rejects a reply to a reply, so a
+# review comment that is itself a reply uses its in_reply_to_id), plus the bodies already on that thread. Open
 # findings are deduped by that id, so two current-head threads with the same
 # text both remain. Prints [] when nothing blocks, and an empty array does
 # not rewrite PASS. Does not call gh.
@@ -4488,7 +4479,7 @@ def actionable($raw):
   | {
       kind: "thread",
       text: $text,
-      id: first_id($on),
+      id: (first_id([($t.comments // [])[0] // empty]) as $root | if $root != "" then $root else first_id($on) end),
       path: ($t.path // ""),
       seen: ([ ($t.comments // [])[] | one(.body) | select(. != "") ] | .[0:30]),
       tag: tag_of([ $on[] | who(.author) ])
@@ -5352,9 +5343,7 @@ ir_build_pack() {
 }
 
 step_fix_fallback() {
-  # Grok job, within the day/week/loop caps. Review-comment repairs
-  # (mode=review) stop at REVIEW_COMMENT_FIX_ROUNDS. Failing-CI repairs
-  # (mode=ci, the cifix-* path) stop at CI_FIX_ROUNDS. The counters are separate.
+  # Grok job, 3 rounds per PR, within the day/week/loop caps.
   # Ordinary PRs: after a CodeRabbit fix request for this head, when 60
   # minutes passed with no new push or CodeRabbit said it cannot fix.
   # Sensitive PRs (pr_is_sensitive): straight here on CHANGES_REQUESTED, once
@@ -5362,7 +5351,7 @@ step_fix_fallback() {
   # files and checked by scoped_fix_enforce. No Grok budget means wait.
   # Any PR with failing CI: once per head (cifix- marker), same scoping rules.
   # Dependabot or lockfile-only PRs: never.
-  local item repo pr rc slug rounds_file rounds marker age since due threads dir before prompt prot mode cimarker round_cap
+  local item repo pr rc slug rounds_file rounds marker age since due threads dir before prompt prot mode cimarker
   local sens gmarker allowed viol allowed_list
   local -a crshas=()
   for item in "${PR_IDS[@]}"; do
@@ -5388,6 +5377,12 @@ step_fix_fallback() {
     if ! sha_ok "$GATE_SHA"; then
       continue
     fi
+    rounds_file="${STATE}/rounds-${slug}-${pr}"
+    rounds=$(read_rounds "$rounds_file")
+    if (( rounds >= 3 )); then
+      log "fix fallback skip ${repo}#${pr}: round cap ${rounds}"
+      continue
+    fi
     sens=0
     pr_is_sensitive "$repo" "$pr" && sens=1
     marker="${STATE}/crfix-${slug}-${pr}-${GATE_SHA}"
@@ -5396,9 +5391,6 @@ step_fix_fallback() {
     mode=""
     due=0
     age=""
-    rounds=0
-    round_cap=0
-    rounds_file=""
     # A pull request that does not get CodeRabbit (pr_needs_coderabbit) has no
     # CodeRabbit fix request to wait for, so it goes straight to the Grok fix
     # once per head, like a sensitive one. The live watcher skipped the
@@ -5434,24 +5426,6 @@ step_fix_fallback() {
         log "fix fallback ${repo}#${pr}: CI fix already tried on ${GATE_SHORT}"
       else
         mode=ci
-      fi
-    fi
-    # The cap is the one for the path this pass would take, checked before the
-    # lockfile skip so an exhausted cap logs "round cap" rather than the
-    # lockfile reason. Review rounds do not count toward the CI cap, and CI
-    # rounds do not count toward the review-comment cap.
-    if [[ $mode == ci ]]; then
-      rounds_file="${STATE}/ci-rounds-${slug}-${pr}"
-      round_cap=$CI_FIX_ROUNDS
-    elif [[ $mode == review ]]; then
-      rounds_file="${STATE}/review-rounds-${slug}-${pr}"
-      round_cap=$REVIEW_COMMENT_FIX_ROUNDS
-    fi
-    if [[ -n $mode ]]; then
-      rounds=$(read_rounds "$rounds_file")
-      if (( rounds >= round_cap )); then
-        log "fix fallback skip ${repo}#${pr}: round cap ${rounds}"
-        continue
       fi
     fi
     if pr_is_lockfile_only "$repo" "$pr"; then
@@ -5494,7 +5468,7 @@ step_fix_fallback() {
       continue
     fi
     if (( DRY )); then
-      note "DRY-RUN would grok-fix (${mode}$( (( sens )) && echo ", scoped to the PR's own files")) ${repo}#${pr} head ${GATE_SHORT} round $((rounds + 1))/${round_cap}, then commit, push, and comment @coderabbitai full review"
+      note "DRY-RUN would grok-fix (${mode}$( (( sens )) && echo ", scoped to the PR's own files")) ${repo}#${pr} head ${GATE_SHORT} round $((rounds + 1))/3, then commit, push, and comment @coderabbitai full review"
       mark_grok_job "$repo" "$pr" 1
       continue
     fi

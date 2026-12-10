@@ -438,8 +438,8 @@ bot() {
 }
 
 human() {
-  local id=$1 state=$2 commit=${3:-$SHA_HEAD}
-  printf '{"id":%s,"user":{"login":"acme"},"state":"%s","commit_id":"%s","submitted_at":"2026-11-01T00:00:00Z"}' "$id" "$state" "$commit"
+  local id=$1 state=$2
+  printf '{"id":%s,"user":{"login":"acme"},"state":"%s","commit_id":"%s","submitted_at":"2026-11-01T00:00:00Z"}' "$id" "$state" "$SHA_HEAD"
 }
 
 t_gate_matrix() {
@@ -447,9 +447,7 @@ t_gate_matrix() {
   t_budget 0 '[]' '["acme/software-factory#199"]'
   local one two
   one=$(bot 101 CHANGES_REQUESTED "$SHA_OLD")
-  # Current-head COMMENTED or CHANGES_REQUESTED reviews block a saved PASS.
-  # These sit on an earlier commit so this case still expects the dismiss path.
-  two="[${one},$(bot 102 CHANGES_REQUESTED "$SHA_OLD"),$(bot 103 COMMENTED "$SHA_OLD"),$(human 303 COMMENTED "$SHA_OLD")]"
+  two="[${one},$(bot 102 CHANGES_REQUESTED "$SHA_HEAD"),$(bot 103 COMMENTED "$SHA_HEAD"),$(human 303 COMMENTED)]"
   t_arm "$repo" 11 BLOCKED README.md "[${one}]" "ordinary older review"
   t_gate 6 "$repo" 11
   t_arm "$repo" 12 BLOCKED README.md "$two" "ordinary two bot reviews"
@@ -493,22 +491,20 @@ t_prepare_merge() {
   PR_IDS=("${repo}|${pr}")
 }
 
-# Bot CHANGES_REQUESTED reviews on an earlier commit still dismiss. COMMENTED
-# reviews on an earlier commit do not. A current-head review is a separate case.
 t_bot_pair() {
   printf '[%s,%s,%s,%s]' \
     "$(bot 101 CHANGES_REQUESTED "$SHA_OLD")" \
-    "$(bot 102 CHANGES_REQUESTED "$SHA_OLD")" \
-    "$(bot 103 COMMENTED "$SHA_OLD")" \
-    "$(human 303 COMMENTED "$SHA_OLD")"
+    "$(bot 102 CHANGES_REQUESTED "$SHA_HEAD")" \
+    "$(bot 103 COMMENTED "$SHA_HEAD")" \
+    "$(human 303 COMMENTED)"
 }
 
 t_bot_clear() {
   printf '[%s,%s,%s,%s]' \
     "$(bot 101 DISMISSED "$SHA_OLD")" \
-    "$(bot 102 DISMISSED "$SHA_OLD")" \
-    "$(bot 103 COMMENTED "$SHA_OLD")" \
-    "$(human 303 COMMENTED "$SHA_OLD")"
+    "$(bot 102 DISMISSED "$SHA_HEAD")" \
+    "$(bot 103 COMMENTED "$SHA_HEAD")" \
+    "$(human 303 COMMENTED)"
 }
 
 t_merge_ordinary() {
@@ -585,7 +581,7 @@ t_merge_allow_blocked() {
 t_merge_allow_clean() {
   local repo=acme/software-factory
   t_budget 0 '[]' '["acme/software-factory#199"]'
-  t_prepare_merge "$repo" 10 CLEAN "" AGENTS.md $'Closes #199\n' "[$(bot 101 CHANGES_REQUESTED "$SHA_OLD")]" ""
+  t_prepare_merge "$repo" 10 CLEAN "" AGENTS.md $'Closes #199\n' "[$(bot 101 CHANGES_REQUESTED "$SHA_HEAD")]" ""
   step_merge
   t_no_dismiss 101
   t_yes_merge
@@ -759,8 +755,8 @@ t_gate_work_focus() {
   : > "$LOG"
   t_ir "$repo_a" 31 "$SHA_HEAD" FIX
   t_ir "$repo_b" 32 "$SHA_HEAD" FIX
-  printf '%s\n' 5 > "${STATE}/review-rounds-$(t_slug "$repo_a")-31"
-  printf '%s\n' 5 > "${STATE}/review-rounds-$(t_slug "$repo_b")-32"
+  printf '%s\n' 3 > "${STATE}/rounds-$(t_slug "$repo_a")-31"
+  printf '%s\n' 3 > "${STATE}/rounds-$(t_slug "$repo_b")-32"
   step_fix_fallback
   t_logged "fix fallback skip ${repo_a}#31: not in focus"
   t_logged "fix fallback skip ${repo_b}#32: round cap"
@@ -985,58 +981,6 @@ t_ready_gate_refuses() {
   READY_GATE_CMD=$real
 }
 
-# Four rounds is still under the review-comment cap. Five is the cap.
-# A dependabot branch stops at the lockfile check when the cap has not been hit,
-# so round 4 must not log "round cap" and round 5 must.
-t_fix_round_cap_is_five() {
-  local repo=acme/software-factory
-  t_budget 0 '[]' '[]'
-  t_recent
-  t_arm "$repo" 71 CLEAN README.md '[]' "cap" "bump" dependabot/npm/left
-  t_ir "$repo" 71 "$SHA_HEAD" FIX
-  printf '%s\n' 4 > "${STATE}/review-rounds-$(t_slug "$repo")-71"
-  PR_IDS=("${repo}|71")
-  step_fix_fallback
-  t_not_logged "round cap"
-  t_logged "fix fallback skip ${repo}#71: dependabot or lockfile-only"
-  : > "$LOG"
-  printf '%s\n' 5 > "${STATE}/review-rounds-$(t_slug "$repo")-71"
-  step_fix_fallback
-  t_logged "fix fallback skip ${repo}#71: round cap"
-  t_not_logged "dependabot or lockfile-only"
-}
-
-# Three recorded failing-CI rounds stop another CI repair. Two do not.
-# A full review-comment counter does not consume the CI cap, and a full CI
-# counter does not stop a fourth review-comment repair.
-t_ci_fix_round_cap_is_three() {
-  local repo=acme/software-factory slug
-  slug=$(t_slug "$repo")
-  t_budget 0 '[]' '[]'
-  t_recent
-  t_arm "$repo" 72 CLEAN README.md '[]' "ci cap" "bump" dependabot/npm/left "$CHECKS_BAD"
-  printf '%s\n' 2 > "${STATE}/ci-rounds-${slug}-72"
-  printf '%s\n' 5 > "${STATE}/review-rounds-${slug}-72"
-  PR_IDS=("${repo}|72")
-  step_fix_fallback
-  t_not_logged "round cap"
-  t_logged "fix fallback skip ${repo}#72: dependabot or lockfile-only"
-  : > "$LOG"
-  printf '%s\n' 3 > "${STATE}/ci-rounds-${slug}-72"
-  step_fix_fallback
-  t_logged "fix fallback skip ${repo}#72: round cap"
-  t_not_logged "dependabot or lockfile-only"
-  : > "$LOG"
-  t_arm "$repo" 73 CLEAN README.md '[]' "review under ci cap" "bump" dependabot/npm/left
-  t_ir "$repo" 73 "$SHA_HEAD" FIX
-  printf '%s\n' 4 > "${STATE}/review-rounds-${slug}-73"
-  printf '%s\n' 3 > "${STATE}/ci-rounds-${slug}-73"
-  PR_IDS=("${repo}|73")
-  step_fix_fallback
-  t_not_logged "round cap"
-  t_logged "fix fallback skip ${repo}#73: dependabot or lockfile-only"
-}
-
 t_blocking_thread() {
   local id=$1 body=$2 sha=${3:-$SHA_HEAD}
   jq -n --arg sha "$sha" --arg body "$body" --argjson id "$id" \
@@ -1144,8 +1088,6 @@ cases=(
   t_plan_focus
   t_cap
   t_gate_work_focus
-  t_fix_round_cap_is_five
-  t_ci_fix_round_cap_is_three
   t_pass_rechecks_open_findings
   t_pass_recheck_read_fails
   t_posted_marker_does_not_skip_guard

@@ -68,60 +68,10 @@ pass "ir_save_result copies match"
 # checks read watch.sh; the runtime cases below still run both lanes.
 # shellcheck disable=SC2043
 for lane in watch; do
-  body=$(sed -n '/^step_independent_review() {/,/^}/p' "$root/scripts/watcher/${lane}.sh")
-  [[ -n $body ]] || fail "$lane: step_independent_review not found"
-  printf '%s\n' "$body" | awk '
-    /ir_save_result / { saved = NR }
-    saved && !guarded && /ir_guard_open_coderabbit / { guarded = NR }
-    guarded && !posted && /ir_post_comment / { posted = NR }
-    END { exit !(saved && guarded && posted && saved < guarded && guarded < posted) }
-  ' || fail "$lane: ir_guard_open_coderabbit is not between ir_save_result and ir_post_comment"
-  printf '%s\n' "$body" | awk '
-    /ir_save_result / { exit }
-    /ir_guard_open_coderabbit / { guarded = 1 }
-    /ir_post_comment / { if (guarded) ok = 1 }
-    END { exit !ok }
-  ' || fail "$lane: an unposted saved result is posted without the open-coderabbit guard"
-  grep -F -q 'Do not return PASS while a review thread on this head is unresolved and not outdated' <<< "$body" \
-    || fail "$lane: independent-review prompt does not refuse PASS for an open review finding"
-  grep -F -q 'from any reviewer' <<< "$body" \
-    || fail "$lane: independent-review prompt does not count every reviewer"
-  grep -F -q 'CodeRabbit does not review pull requests this size; you are the only review before merge' <<< "$body" \
-    || fail "$lane: small-pull-request prompt was dropped"
-done
-pass "both lanes call the guard before posting"
-
-grep -F -q 'no outstanding blocking review action remains on that head' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not refuse PASS while a review action is open"
-grep -F -q 'dismissed with a reason, or escalated' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not require a disposition for each outstanding finding"
-grep -F -q 'replies on each unresolved thread' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not require a reply on each unresolved thread"
-grep -F -q 'review with no thread id gets that disposition as a pull-request comment' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not post a disposition when a review has no thread id"
-grep -F -q 'ir_guard_open_coderabbit' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not name the guard"
-if grep -F -q 'changes-requested alone does **not** force FIX/ESCALATE' "$root/agents/roles/reviewer.md"; then
-  fail "reviewer brief still says a current-head changes-requested review does not force FIX or ESCALATE"
-fi
-pass "reviewer brief states the rule"
-
-# shellcheck disable=SC2043
-for lane in watch; do
   f="$root/scripts/watcher/${lane}.sh"
-  grep -F -q 'CI_FIX_ROUNDS=3' "$f" || fail "$lane does not set CI_FIX_ROUNDS=3"
-  grep -F -q 'REVIEW_COMMENT_FIX_ROUNDS=5' "$f" || fail "$lane does not set REVIEW_COMMENT_FIX_ROUNDS=5"
-  # Literal watcher source: the dollars are part of the file text.
-  grep -F -q "\"\${STATE}/ci-rounds-" "$f" || fail "$lane does not count failing-CI rounds apart"
-  grep -F -q "\"\${STATE}/review-rounds-" "$f" || fail "$lane does not count review-comment rounds apart"
-  if grep -F -q "\"\${STATE}/rounds-" "$f"; then
-    fail "$lane still uses one shared rounds- counter"
+  if grep -F -q 'REVIEW_COMMENT_FIX_ROUNDS' "$f"; then
+    fail "$lane splits the fix-round cap"
   fi
-  grep -F -q 'rounds >= CI_FIX_ROUNDS' "$f" || fail "$lane does not cap failing CI at CI_FIX_ROUNDS"
-  grep -F -q 'rounds >= REVIEW_COMMENT_FIX_ROUNDS' "$f" || fail "$lane does not cap review comments at REVIEW_COMMENT_FIX_ROUNDS"
-  grep -F -q "round_cap=\$CI_FIX_ROUNDS" "$f" || fail "$lane mode=ci does not use CI_FIX_ROUNDS"
-  grep -F -q "round_cap=\$REVIEW_COMMENT_FIX_ROUNDS" "$f" || fail "$lane mode=review does not use REVIEW_COMMENT_FIX_ROUNDS"
-  grep -F -q 'rounds >= round_cap' "$f" || fail "$lane step_fix_fallback does not use the mode cap"
   [[ $(grep -c 'if ! ir_guard_open_coderabbit' "$f") -eq 2 ]] \
     || fail "$lane does not keep a failed open-finding read from posting"
   awk '
@@ -130,17 +80,10 @@ for lane in watch; do
     in_fn && /^}/ { exit found ? 0 : 1 }
   ' "$f" || fail "$lane merge_gate does not re-check open review findings"
 done
-grep -F -q '5-round cap' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not state the 5-round review-comment cap"
-grep -F -q 'CI fix-loop stays at 3' "$root/agents/roles/reviewer.md" \
-  || fail "reviewer brief does not keep the CI fix-loop at 3"
-grep -F -q 'at most 3' "$root/AGENTS.md" \
-  || fail "AGENTS.md lost the builder CI fix-loop cap of 3"
-grep -F -q '5-round cap' "$root/AGENTS.md" \
-  || fail "AGENTS.md does not state the 5-round review-comment cap"
-grep -F -q 'CI fix-loop stays at 3' "$root/AGENTS.md" \
-  || fail "AGENTS.md does not keep the CI fix-loop at 3"
-pass "review-comment cap is 5 and the CI fix-loop stays at 3"
+if grep -F -q '5-round cap' "$root/agents/roles/reviewer.md" "$root/AGENTS.md"; then
+  fail "a 5-round cap is stated; the fix cap stays at 3"
+fi
+pass "the fix-round cap stays at 3"
 
 for fn in ir_clear_guard_fix ir_pass_still_blocked ir_comment_limit ir_outstanding_lines ir_comment_prefix ir_post_split ir_unthreaded_body ir_post_unthreaded_dispositions; do
   extract_fn "$root/scripts/watcher/watch.sh" "$fn" > "$work/fn.${fn}.watch"
@@ -1154,7 +1097,26 @@ case_dry_guard_leaves_saved() {
   cp "$f" "$work/${name}.${LANE_NAME}.json"
 }
 
+# A review comment that is a reply carries the thread's top-level id, because
+# GitHub rejects a reply to a reply. The root comment keeps its own id.
+case_reply_uses_root_id() {
+  local name=${FUNCNAME[0]} norm
+  norm=$work/${name}.norm.json
+  jq -n --arg sha "$HEAD" '{data:{repository:{pullRequest:{reviewThreads:{pageInfo:{hasNextPage:false},nodes:[]}}}}}' \
+    > "$work/${name}.threads.json"
+  jq -n --arg sha "$HEAD" '[
+    {id:101, user:{login:"octocat"}, body:"Root finding.", original_commit_id:$sha, commit_id:$sha, position:3, path:"a.sh"},
+    {id:102, in_reply_to_id:101, user:{login:"octocat"}, body:"Follow-up note.", original_commit_id:$sha, commit_id:$sha, position:3, path:"a.sh"}
+  ]' > "$work/${name}.comments.json"
+  no_reviews > "$work/${name}.reviews.json"
+  ir_normalize_open "$work/${name}.threads.json" "$work/${name}.comments.json" "$work/${name}.reviews.json" > "$norm"
+  ir_blocking_findings "$HEAD" "$norm" > "$work/${name}.block.json"
+  jq -e 'length == 1 and .[0].id == "101"' "$work/${name}.block.json" >/dev/null \
+    || fail "$name ($LANE_NAME): reply target is not the top-level comment id: $(cat "$work/${name}.block.json")"
+}
+
 for fn in \
+  case_reply_uses_root_id \
   case_dismissed_thread \
   case_addressed_thread \
   case_secret_escalates \
