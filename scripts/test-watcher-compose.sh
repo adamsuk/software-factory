@@ -62,6 +62,20 @@ if grep -v '^[[:space:]]*#' "$compose" "$wdir"/*.sh | grep -q 'docker\.sock'; th
 fi
 pass
 
+tname="compose.yaml passes the per-kind model and single-run settings to both lanes (#617)"
+python3 -I - "$compose" << 'PY' || fail "compose.yaml does not pass the #617 variables to both lanes"
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+names = ["FACTORY_MODEL"] + ["FACTORY_MODEL_" + k for k in ("BUILD", "FIX", "CONFLICT", "REVIEW", "TRIAGE", "PLAN", "FOREMAN")]
+names += ["FACTORY_SINGLE_AGENT_RUN", "FACTORY_AGENT_LOCK_WAIT"]
+for lane in ("watcher-main", "watcher-build"):
+    env = doc["services"][lane]["environment"]
+    for n in names:
+        assert n in env, f"{lane}: {n} is not passed through"
+        assert env[n] == "${%s:-}" % n, f"{lane}: {n} is not an empty-by-default pass-through: {env[n]}"
+PY
+pass
+
 tname=".env.example lists every variable by name with no values"
 names=$(grep -v '^[[:space:]]*#' "$wdir/.env.example" | grep -v '^[[:space:]]*$')
 if printf '%s\n' "$names" | grep -E -v '^[A-Z][A-Z0-9_]*=$' > /dev/null; then
@@ -111,7 +125,12 @@ got=$(sed -n 's/^ARG BASE_IMAGE=\(.*\)$/\1/p' "$cf")
 [[ $want == "$got" && $got =~ @sha256:[0-9a-f]{64}$ ]] || fail "the base image is not the station's digest-pinned one"
 ver=$(sed -n 's/^CLAUDE_CODE_VERSION="\(.*\)"$/\1/p' "$build_script")
 gh_ver=$(sed -n 's/^GH_VERSION="\(.*\)"$/\1/p' "$build_script")
-grep -F -q "claude-${ver}-gh-${gh_ver}" "$compose" || fail "compose.yaml names a different station image than build-station-image.sh builds"
+oc_ver=$(sed -n 's/^OPENCODE_VERSION="\(.*\)"$/\1/p' "$build_script")
+[[ -n $oc_ver ]] || fail "build-station-image.sh pins no OPENCODE_VERSION"
+grep -E -q '^ARG OPENCODE_VERSION$' "$here/../containers/station/Containerfile" || fail "the station Containerfile does not take OPENCODE_VERSION"
+# shellcheck disable=SC2016
+grep -F -q 'opencode-ai@${OPENCODE_VERSION}' "$here/../containers/station/Containerfile" || fail "the station Containerfile does not install the pinned opencode"
+grep -F -q "claude-${ver}-opencode-${oc_ver}-gh-${gh_ver}" "$compose" || fail "compose.yaml names a different station image than build-station-image.sh builds"
 pass
 
 tname="the built image holds no credential"
@@ -241,12 +260,58 @@ fi
 if grep -E -q '\.config/gh|hosts\.yml' "$compose"; then fail "compose.yaml mounts a gh config"; fi
 pass
 
+# --- FACTORY_EGRESS_ALLOW_EXTRA (#596) ---------------------------------------
+tname="dind-setup appends FACTORY_EGRESS_ALLOW_EXTRA to the proxy allowlist"
+grep -q 'FACTORY_EGRESS_ALLOW_EXTRA' "$wdir/.env.example" || fail ".env.example does not list FACTORY_EGRESS_ALLOW_EXTRA"
+# shellcheck disable=SC2016 # a literal compose interpolation
+grep -qF 'FACTORY_EGRESS_ALLOW_EXTRA: ${FACTORY_EGRESS_ALLOW_EXTRA:-}' "$compose" || fail "compose.yaml does not pass FACTORY_EGRESS_ALLOW_EXTRA to dind-setup"
+dlog="$work/docker.log"
+mkdir -p "$work/dbin"
+cat > "$work/dbin/docker" << 'FAKE'
+#!/usr/bin/env bash
+echo "docker $*" >> "$DLOG"
+if [[ $1 == cp ]]; then cp "$2" "$DCOPIED"; fi
+exit 0
+FAKE
+chmod +x "$work/dbin/docker"
+run_start_proxy() { # extra entries (may be empty)
+  : > "$dlog"
+  rm -f "$work/copied"
+  (
+    export PATH="$work/dbin:$PATH" DLOG="$dlog" DCOPIED="$work/copied" DOCKER_HOST=tcp://fake:2375
+    export FACTORY_REPO_ROOT="$root_dir"
+    cd "$root_dir" # names like adapters and containers, for a glob to match
+    if [[ -n $1 ]]; then export FACTORY_EGRESS_ALLOW_EXTRA="$1"; else unset FACTORY_EGRESS_ALLOW_EXTRA; fi
+    # shellcheck source=containers/watcher/dind-setup.sh disable=SC1091 # not in the scripts/*.sh input list
+    source "$wdir/dind-setup.sh"
+    start_proxy
+  ) || fail "dind-setup start_proxy failed"
+}
+run_start_proxy ""
+[[ ! -e $work/copied ]] || fail "an empty FACTORY_EGRESS_ALLOW_EXTRA changed the allowlist"
+grep -q '^docker run -d --name factory-egress-proxy' "$dlog" || fail "the proxy is not started as before"
+run_start_proxy '^192\.168\.1\.50$ ^ollama\.lan$'
+[[ -f $work/copied ]] || fail "no allowlist was copied into the proxy"
+grep -qx '\^192\\\.168\\\.1\\\.50\$' "$work/copied" || fail "the first extra entry is missing: $(cat "$work/copied")"
+grep -qx '\^ollama\\\.lan\$' "$work/copied" || fail "the second extra entry is missing"
+while IFS= read -r line; do
+  grep -qxF -- "$line" "$work/copied" || fail "default entry lost: $line"
+done < "$root_dir/containers/egress-proxy/allowlist.txt"
+run_start_proxy '[ac]* ^lan\.host$'
+grep -qxF -- '[ac]*' "$work/copied" || fail "an ERE with glob characters was not written as given: $(tail -n 3 "$work/copied")"
+grep -qx 'adapters' "$work/copied" && fail "an ERE was expanded against file names"
+grep -qx '\^lan\\\.host\$' "$work/copied" || fail "the entry after a glob-like one is missing"
+cp_line=$(grep -n '^docker cp' "$dlog" | cut -d: -f1)
+start_line=$(grep -n '^docker start' "$dlog" | cut -d: -f1)
+[[ -n $cp_line && -n $start_line && $cp_line -lt $start_line ]] || fail "the allowlist is not in place before the proxy starts"
+pass
+
 # --- live: the proxy checks of station-container.md section 3 ---------------
 tname="proxy checks from inside the sidecar"
 if [[ ${FACTORY_TEST_LIVE:-} != 1 ]]; then
   skip "set FACTORY_TEST_LIVE=1 with the project up"
 else
-  station_img="localhost/factory-station:claude-${ver}-gh-${gh_ver}"
+  station_img="localhost/factory-station:claude-${ver}-opencode-${oc_ver}-gh-${gh_ver}"
   # inner HOST [docker run options]: prints the HTTP status curl got ("000" on failure).
   inner() {
     local host=$1
