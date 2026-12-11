@@ -401,9 +401,12 @@ refresh_counts() {
   fi
   RUNS_WEEK=$(count_ledger "$count_from" "$TODAY_UTC")
   RUNS_TODAY=$(count_ledger "$TODAY_UTC" "$TODAY_UTC")
-  # One build per build-lane cycle. Day and week caps still come from the budget.
+  # The build lane takes .max_builds_per_cycle (default 1, non-numbers 1)
+  # instead of .max_runs_per_loop. Builds stay serial. Day and week caps still
+  # come from the budget.
   if [[ $LANE == build ]]; then
-    LOOP_CAP=1
+    LOOP_CAP=$(jq -r '.max_builds_per_cycle // 1' "$BUDGET" 2>/dev/null || echo 1)
+    [[ $LOOP_CAP =~ ^[0-9]+$ ]] || LOOP_CAP=1
   fi
 }
 
@@ -4412,6 +4415,48 @@ ir_build_pack() {
   } > "$pack"
 }
 
+# Locate scripts/gate-issue.sh: beside the flat live copy, or in the repo tree.
+gate_issue_script() {
+  local dir candidate
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  for candidate in "${dir}/gate-issue.sh" "${dir}/../gate-issue.sh"; do
+    if [[ -f $candidate && -r $candidate ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Record a red required check before the CI fix path (#227). Writes a minimal
+# work order (repo, issue, branch, attempt) and runs gate-issue.sh on it, which
+# writes <order>.red-record ("<name> <new|seen-before> maintainer"). Returns 1
+# only when the result is blocked and every recorded red check is seen-before:
+# the same failure already had a fix, so no other fix starts. Anything else
+# (new failure, gate-issue unavailable or failing, branch not factory/<N>-*)
+# returns 0 and the fix path goes on. The 3-round cap is checked by the caller.
+# Args: repo branch attempt slug pr
+record_red_check() {
+  local repo=$1 branch=$2 attempt=$3 slug=$4 pr=$5
+  local issue script order out rec
+  [[ $branch =~ ^factory/([0-9]+)- ]] || return 0
+  issue=${BASH_REMATCH[1]}
+  script=$(gate_issue_script) || { log "red record skip ${repo}#${pr}: gate-issue.sh not found"; return 0; }
+  order="${STATE}/redorder-${slug}-${pr}.md"
+  printf '%s\n' "---" "repo: ${repo}" "issue: ${issue}" "issue_repo: ${repo}" \
+    "branch: ${branch}" "attempt: ${attempt}" "---" > "$order"
+  out=$(bash "$script" "$order" 2>>"${STATE}/gate-issue.err") || {
+    log "red record skip ${repo}#${pr}: gate-issue.sh failed"
+    return 0
+  }
+  rec="${order}.red-record"
+  log "red record ${repo}#${pr}: gate-issue ${out}"
+  if [[ $out == blocked && -s $rec ]] && ! grep -q ' new ' "$rec"; then
+    return 1
+  fi
+  return 0
+}
+
 step_fix_fallback() {
   # Grok job, 3 rounds per PR, within the day/week/loop caps.
   # Ordinary PRs: after a CodeRabbit fix request for this head, when 60
@@ -4540,6 +4585,10 @@ step_fix_fallback() {
     if (( DRY )); then
       note "DRY-RUN would grok-fix (${mode}$( (( sens )) && echo ", scoped to the PR's own files")) ${repo}#${pr} head ${GATE_SHORT} round $((rounds + 1))/3, then commit, push, and comment @coderabbitai full review"
       mark_grok_job "$repo" "$pr" 1
+      continue
+    fi
+    if [[ $mode == ci ]] && ! record_red_check "$repo" "$GATE_BRANCH" "$((rounds + 1))" "$slug" "$pr"; then
+      log "fix fallback skip ${repo}#${pr}: same failing check as a fix already tried (seen-before)"
       continue
     fi
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
@@ -4718,6 +4767,66 @@ count_open_in_flight() {
     merge=$((merge + n_merge))
   done
   printf '%s %s %s %s %s' "$total" "$building" "$gate" "$review" "$merge"
+}
+
+# Requeue orphaned factory:building issues (#662). A restart mid-build leaves
+# the issue labelled factory:building with nothing building it. Run once at
+# build-lane startup, so no build is running in this process. Under
+# build-claim.lock, an open factory:building issue in REPOS is orphaned when no
+# open PR in REPOS comes from a factory/<num>-* branch and no open PR body
+# closes or references it (#N in the same repo, or owner/repo#N). Anything else
+# (for example an approved fix round on an open PR) is left alone. If a list
+# fails nothing is requeued. DRY only logs.
+requeue_orphaned_building() {
+  local repo prs_all="[]" tmp issues num r hit
+  mkdir -p "$STATE"
+  {
+    if ! flock -w 180 6; then
+      log "orphan check: build claim lock failed"
+      return 0
+    fi
+    for r in "${REPOS[@]}"; do
+      tmp=$(timeout 60 gh pr list -R "$r" --state open --limit 300 \
+        --json number,headRefName,body 2>/dev/null) || {
+        log "orphan check: could not list PRs in ${r}; skipping"
+        return 0
+      }
+      prs_all=$(jq -c --arg r "$r" --argjson add "${tmp:-[]}" \
+        '. + ($add | map(. + {repo:$r}))' <<< "$prs_all" 2>/dev/null) || {
+        log "orphan check: bad PR list for ${r}; skipping"
+        return 0
+      }
+    done
+    for repo in "${REPOS[@]}"; do
+      repo_ok "$repo" || continue
+      issues=$(timeout 60 gh issue list -R "$repo" --state open --label factory:building \
+        --limit 300 --json number --jq '.[].number' 2>/dev/null) || {
+        log "orphan check: could not list issues in ${repo}; skipping"
+        continue
+      }
+      while IFS= read -r num; do
+        [[ $num =~ ^[0-9]+$ ]] || continue
+        hit=$(jq -r --arg repo "$repo" --arg n "$num" '
+          [ .[] | select(
+              (.headRefName | startswith("factory/" + $n + "-"))
+              or ((.body // "") | test("(^|[^A-Za-z0-9_/.-])" + ($repo | gsub("[.]"; "[.]")) + "#" + $n + "([^0-9]|$)"))
+              or (.repo == $repo and ((.body // "") | test("(^|[^A-Za-z0-9_/.-])#" + $n + "([^0-9]|$)")))
+          ) ] | length' <<< "$prs_all" 2>/dev/null) || continue
+        [[ $hit == 0 ]] || continue
+        log "requeue orphaned building ${repo}#${num}"
+        if (( DRY )); then
+          note "DRY-RUN would set ${repo}#${num} factory:ready and comment"
+          continue
+        fi
+        if swap_factory_label "$repo" "$num" "factory:ready"; then
+          timeout 60 gh issue comment "$num" -R "$repo" --body \
+            "The watcher restarted while this was building, and no PR or branch for it exists. Moved back to factory:ready so it can be picked up again." \
+            >/dev/null 2>&1 || log "orphan comment failed ${repo}#${num}"
+        fi
+      done <<< "$issues"
+    done
+  } 6>>"${STATE}/build-claim.lock"
+  return 0
 }
 
 claim_build_issue() {
@@ -6238,6 +6347,9 @@ main() {
     exit 0
   fi
   log "factory-watch start pid=$$ once=${ONCE} dry=${DRY} lane=${LANE}"
+  if [[ $LANE == build && $WATCHER_BUILDS == on ]]; then
+    requeue_orphaned_building || true
+  fi
   while true; do
     cycle || log "cycle error"
     if (( ONCE )); then
