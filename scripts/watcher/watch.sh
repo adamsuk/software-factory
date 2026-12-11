@@ -2985,12 +2985,15 @@ EOF
     log "warning: ${repo}#${pr} has more than 100 review threads; using the first page"
   fi
   jq -c '
-    [ .data.repository.pullRequest.reviewThreads.nodes[]?
+    [ .data.repository.pullRequest.reviewThreads.nodes | to_entries[]?
+      | .key as $ti
+      | .value
       | select(.isResolved == false)
       | . as $t
       | .comments.nodes[]?
       | select((.author.login // "") | test("coderabbit";"i"))
       | {
+          thread: $ti,
           path: (.path // $t.path // ""),
           author: (.author.login // ""),
           createdAt: (.createdAt // ""),
@@ -4188,6 +4191,7 @@ step_independent_review() {
       if [[ ! -e ${STATE}/ireview-posted-${slug}-${pr}-${GATE_SHA} ]]; then
         if ! ir_apply_open_coderabbit "$repo" "$pr" "$GATE_SHA" "$result_file"; then
           log "independent review CodeRabbit guard failed ${repo}#${pr}"
+          ir_discard_unguarded_result "$result_file"
           continue
         fi
       fi
@@ -4280,6 +4284,7 @@ step_independent_review() {
     # Does not reply on those threads and does not change merge_gate.
     if ! ir_apply_open_coderabbit "$repo" "$pr" "$GATE_SHA" "$result_file"; then
       log "independent review CodeRabbit guard failed ${repo}#${pr}"
+      ir_discard_unguarded_result "$result_file"
       continue
     fi
     ir_post_comment "$repo" "$pr" "$GATE_SHA" || log "independent review comment failed ${repo}#${pr}"
@@ -4433,7 +4438,8 @@ ir_cr_threads_truncated() {
   ans=$(jq -r '
     if (.data.repository.pullRequest == null) then "yes"
     elif (.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage != false) then "yes"
-    elif any(.data.repository.pullRequest.reviewThreads.nodes[]?;
+    elif any(.data.repository.pullRequest.reviewThreads.nodes[]?
+             | select(.isResolved == false and .isOutdated != true);
              (.comments.pageInfo.hasNextPage != false)) then "yes"
     else "no" end
   ' "$raw" 2>/dev/null) || ans=yes
@@ -4490,6 +4496,17 @@ ir_rewrite_refused_pass() {
     return 1
   fi
   [[ $(jq -r '.verdict // ""' "$dest" 2>/dev/null) == "$verdict" ]]
+}
+
+# The guard failed: a saved PASS must not stay readable by load_ir_state.
+# Rewrite it to ESCALATE, and remove the file when even that fails.
+ir_discard_unguarded_result() {
+  local f=$1
+  [[ -e $f ]] || return 0
+  [[ $(jq -r '.verdict // ""' "$f" 2>/dev/null) == PASS ]] || return 0
+  ir_rewrite_refused_pass "$f" ESCALATE "CodeRabbit guard failed; refusing PASS." '[]' \
+    '["CodeRabbit: the open-finding guard failed on this head; refusing PASS."]' 2>/dev/null \
+    || rm -f "$f"
 }
 
 # After ir_save_result, before ir_post_comment. PASS stays only when this head
@@ -4576,7 +4593,7 @@ ir_apply_open_coderabbit() {
         person=1
       fi
       ir_record_finding "$text" "$person" "$fix_file" "$esc_file" || return 1
-    done < <(jq -c '.[]?' <<< "$threads_out" 2>/dev/null || true)
+    done < <(jq -c 'group_by(.thread)[]? | .[0]' <<< "$threads_out" 2>/dev/null || true)
   fi
 
   if (( reviews_ok )) && [[ -n $reviews_out ]]; then

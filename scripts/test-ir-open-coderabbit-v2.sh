@@ -461,6 +461,46 @@ assert_in_section "Needs a person:" "review thread list was incomplete"
 grep -F -q -- "INCOMPLETE-OLD" "$work/comment.txt" && fail "outdated thread was listed as a finding"
 pass
 
+tname="an outdated thread with another comment page still gives PASS"
+reset_io
+write_threads false "$(one_thread false true 'coderabbitai[bot]' 'old OUTDATED-PAGED' scripts/foo.sh true)"
+save_model 21 PASS
+apply_guard
+assert_unchanged
+assert_verdict PASS
+pass
+
+tname="a current thread with another comment page refuses PASS"
+reset_io
+write_threads false "$(one_thread false false 'coderabbitai[bot]' 'cur PAGED-CUR' scripts/foo.sh true)"
+save_model 22 PASS
+apply_guard
+assert_verdict ESCALATE
+pass
+
+tname="a bot follow-up in one thread is listed once"
+reset_io
+two=$(one_thread false false 'coderabbitai[bot]' 'first FOLLOW-ONE' scripts/foo.sh \
+  | jq -c '.comments.nodes += [{author:{login:"coderabbitai[bot]"},body:"again FOLLOW-TWO",createdAt:"2026-12-10T01:00:00Z",path:"scripts/foo.sh"}]')
+write_threads false "$two"
+save_model 23 PASS
+apply_guard
+post_comment
+assert_comment_matches
+assert_in_section "Fix:" "FOLLOW-ONE"
+assert_once "FOLLOW-ONE"
+grep -F -q -- "FOLLOW-TWO" "$work/comment.txt" && fail "follow-up listed as a second finding"
+pass
+
+tname="a failed guard leaves no readable PASS"
+reset_io
+save_model 24 PASS
+ir_discard_unguarded_result "$DEST"
+if [[ -s $DEST ]]; then
+  [[ $(jq -r '.verdict' "$DEST") != PASS ]] || fail "PASS still readable"
+fi
+pass
+
 tname="no open findings leaves PASS"
 reset_io
 save_model 20 PASS
