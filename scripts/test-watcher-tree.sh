@@ -28,7 +28,7 @@ expected=$(printf '%s\n' \
   swap-early.sh \
   watch.new.sh \
   watch.sh)
-actual=$(find "$watch" -type f -printf '%P\n' | sort)
+actual=$(find "$watch" -type f -printf '%P\n' | LC_ALL=C sort)
 [[ $actual == "$expected" ]] || fail "scripts/watcher is not the expected tree"
 
 require_topic() {
