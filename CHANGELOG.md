@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 (station containers can install npm packages)
+
+### Changed
+
+- The egress proxy now allows `registry.npmjs.org`, so a builder can run `npm ci` for a Node repo's tests (line and viva builds stalled on refused CONNECTs). The station image sets `npm_config_ignore_scripts=true`, so no dependency install script runs beside the GitHub and model credentials. Runbook table updated. New case in `scripts/test-build-station-image.sh` checks both; existing tests: none changed.
+
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
@@ -8,6 +14,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `docs/stations/07-release.md` now has a progressive-release section: separate deploy from release, start with a small share of traffic, widen on a named signal, and roll back automatically when a guardrail breaks. It links the 2026-11-12 `activity-feed` canary drill and says software-factory has no production deploy. Docs only (#650).
+
+## 2026-12-11 (test-watcher-tree.sh is locale independent)
+
+### Fixed
+
+- `scripts/test-watcher-tree.sh` sorts the `scripts/watcher` file list with `LC_ALL=C sort`, so the exact-tree check passes outside the C locale (`README.md` no longer sorts after `push-protected.sh`). The expected list and the assertion are unchanged. No other `scripts/test-*.sh` compares `sort` output with a fixed list (#574).
 
 ## 2026-12-11 (watcher requeues orphaned factory:building issues)
 
@@ -70,6 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
