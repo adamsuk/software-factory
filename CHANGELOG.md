@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 (progressive release in station 07)
+
+### Added
+
+- `docs/stations/07-release.md` now has a progressive-release section: separate deploy from release, start with a small share of traffic, widen on a named signal, and roll back automatically when a guardrail breaks. It links the 2026-11-12 `activity-feed` canary drill and says software-factory has no production deploy. Docs only (#650).
+
 ## 2026-12-11 (station containers can install npm packages)
 
 ### Changed
@@ -9,11 +15,11 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2026-12-11 (progressive release in station 07)
+## 2026-12-11 (builder refuses to push a diff over the size/M line)
 
 ### Added
 
-- `docs/stations/07-release.md` now has a progressive-release section: separate deploy from release, start with a small share of traffic, widen on a named signal, and roll back automatically when a guardrail breaks. It links the 2026-11-12 `activity-feed` canary drill and says software-factory has no production deploy. Docs only (#650).
+- `scripts/run-work-order.sh --push` measures its branch diff against the merge base with `origin/<base>` (added plus deleted lines, `agents/work-orders/` left out). Over 200 lines (`m_lines` in `size-label.yml`, read not changed) it pushes nothing and opens no pull request: it comments that the change is too large for one work order, moves the issue to `factory:blocked` through `scripts/station-post.sh blocked`, and exits 10. `scripts/test-run-work-order.sh` covers a diff under the line (pushed) and one over it (not pushed, issue blocked) (#655).
 
 ## 2026-12-11 (test-watcher-tree.sh is locale independent)
 
