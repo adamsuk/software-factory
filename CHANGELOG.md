@@ -6,8 +6,20 @@
 
 - `scripts/check-test-assertions.sh` now also fails when a PR adds a skip (an early `exit 0`, `if false`, or a commented-out test case) to an existing `scripts/test-*.sh`, unless `approved-test-change` is present. New test scripts are unaffected. Fixtures added to `scripts/test-check-test-assertions.sh` (#651).
 
+## 2026-12-11 (station containers can install npm packages)
+
+### Changed
+
+- The egress proxy now allows `registry.npmjs.org`, so a builder can run `npm ci` for a Node repo's tests (line and viva builds stalled on refused CONNECTs). The station image sets `npm_config_ignore_scripts=true`, so no dependency install script runs beside the GitHub and model credentials. Runbook table updated. New case in `scripts/test-build-station-image.sh` checks both; existing tests: none changed.
+
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## 2026-12-11 (builder refuses to push a diff over the size/M line)
+
+### Added
+
+- `scripts/run-work-order.sh --push` measures its branch diff against the merge base with `origin/<base>` (added plus deleted lines, `agents/work-orders/` left out). Over 200 lines (`m_lines` in `size-label.yml`, read not changed) it pushes nothing and opens no pull request: it comments that the change is too large for one work order, moves the issue to `factory:blocked` through `scripts/station-post.sh blocked`, and exits 10. `scripts/test-run-work-order.sh` covers a diff under the line (pushed) and one over it (not pushed, issue blocked) (#655).
 
 ## 2026-12-11 (test-watcher-tree.sh is locale independent)
 
@@ -76,6 +88,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed

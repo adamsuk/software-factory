@@ -1792,6 +1792,55 @@ push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | c
 [[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
   || fail "require_building_label is not before git push (guard=$guard_line push=$push_line)"
 
+# --- size guard before --push (#655) ----------------------------------------
+# A fake station-post.sh records its arguments. The guard measures the branch
+# diff against the merge base with origin/main and compares it with 200 lines.
+size_case() {
+  local lines=$1 want=$2 d=$ROOT/size-$1
+  new_repo "$d"
+  cd "$d"
+  git commit -q --allow-empty -m base
+  git update-ref refs/remotes/origin/main HEAD
+  seq 1 "$lines" > big.txt
+  mkdir -p agents/work-orders
+  seq 1 500 > agents/work-orders/x.md
+  git add big.txt agents
+  git commit -q -m change
+  order=$d.order.md
+  printf '%s\n' '---' 'repo: acme/gh-factory' 'issue_repo: acme/software-factory' \
+    'issue: 78' 'base: main' '---' > "$order"
+  SP_LOG=$d.sp.log
+  : > "$SP_LOG"
+  cat > "$d.sp.sh" << 'EOF'
+#!/usr/bin/env bash
+{ printf '%s\n' "$@"; printf 'body: %s\n' "$(cat "${@: -1}")"; } >> "${SP_LOG:?}"
+EOF
+  chmod +x "$d.sp.sh"
+  RWO_STATION_POST=$d.sp.sh
+  export SP_LOG RWO_STATION_POST
+  run_fail "$want" guard_diff_size
+  unset RWO_STATION_POST
+}
+tname="size-guard-under"
+size_case 100 0
+[[ ! -s "$SP_LOG" ]] || fail "blocked a diff under the threshold: $(cat "$SP_LOG")"
+tname="size-guard-at-line"
+size_case 200 0
+[[ ! -s "$SP_LOG" ]] || fail "blocked a diff at the threshold: $(cat "$SP_LOG")"
+tname="size-guard-over"
+size_case 201 10
+[[ "$captured" == *"201 changed lines"* ]] || fail "missing size: $captured"
+grep -Fxq blocked "$SP_LOG" || fail "station-post blocked not called"
+grep -Fxq acme/software-factory "$SP_LOG" || fail "wrong issue repo"
+grep -Fxq 78 "$SP_LOG" || fail "wrong issue"
+grep -Fq "too large for one work order" "$SP_LOG" || fail "missing comment text"
+tname="size-guard-placement"
+main_src=$(declare -f main)
+guard_line=$(printf '%s\n' "$main_src" | grep -n '^[[:space:]]*guard_diff_size;*$' | head -1 | cut -d: -f1)
+push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | cut -d: -f1)
+[[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
+  || fail "guard_diff_size is not before git push (guard=$guard_line push=$push_line)"
+
 # --- identity is checked in the clone the commit happens in (#581) -----------
 # No global identity, a caller directory with a local one: the old up-front
 # check passed here and the commit failed after the whole build.
