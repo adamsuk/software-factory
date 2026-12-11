@@ -170,6 +170,17 @@ run_script() {
   : > "$actor_log"
   status=0
   "$metrics" "$@" >"$stdout_file" 2>"$stderr_file" || status=$?
+  # The per-author and wait/review rows have their own cases below. Move them
+  # aside so the older full-output assertions keep comparing the overall rows.
+  split_rows_file=$root/split-rows.txt
+  : > "$split_rows_file"
+  if [[ -s "$stdout_file" ]]; then
+    grep -E '^\| (time to first human review (agent|human) |wait before |time in human review )' \
+      "$stdout_file" > "$split_rows_file" || true
+    grep -v -E '^\| (time to first human review (agent|human) |wait before |time in human review )' \
+      "$stdout_file" > "$stdout_file.main" || true
+    cat "$stdout_file.main" > "$stdout_file"
+  fi
 }
 
 assert_status() {
@@ -257,7 +268,7 @@ write_all_call() {
     printf '%s\n' --search
     printf '%s\n' "updated:>=${since_day}"
     printf '%s\n' --json
-    printf '%s\n' number,body,state,headRefName,updatedAt,reviews,createdAt,comments
+    printf '%s\n' number,body,state,headRefName,updatedAt,reviews,createdAt,comments,author
     printf '%s\n' ---
   } > "$dest"
 }
@@ -1842,6 +1853,110 @@ assert_same "$stdout_file" "$expected_file" stdout
 write_all_call "$expected_log" "$default_repo" "$default_since"
 append_open_call "$expected_log" "$default_repo"
 assert_same "$log" "$expected_log" "gh log"
+assert_no_mutations
+
+# --- agent/human authors and wait vs review --------------------------------
+# Agent PR (App author): bot review at +0.5h is ignored, human comment at +2h
+# is pickup (wait 2.0h), human approval at +5h ends the review (3.0h in
+# review). Human PR: approval at +30h is both pickup and decision (wait 30.0h,
+# over 24h, 0.0h in review). Dependabot PR: comment at +1h, no decision. Human
+# PR with no human event is omitted.
+# Existing tests: added fixture data and new cases only, no assertion changed.
+tname=ttfr-author-split
+prepare
+python3 - "$all_json" "$open_json" << 'PY'
+import json
+import sys
+
+all_path, open_path = sys.argv[1], sys.argv[2]
+all_prs = [
+    {
+        "number": 40,
+        "body": "",
+        "createdAt": "2026-10-21T00:00:00Z",
+        "updatedAt": "2026-10-21T12:00:00Z",
+        "author": {"login": "app/software-factory-line", "is_bot": True},
+        "reviews": [
+            {
+                "author": {"login": "coderabbitai[bot]"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T00:30:00Z",
+            },
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-21T05:00:00Z",
+            },
+        ],
+        "comments": [
+            {"author": {"login": "pat"}, "createdAt": "2026-10-21T02:00:00Z"},
+        ],
+    },
+    {
+        "number": 41,
+        "body": "",
+        "createdAt": "2026-10-22T00:00:00Z",
+        "updatedAt": "2026-10-23T12:00:00Z",
+        "author": {"login": "pat"},
+        "reviews": [
+            {
+                "author": {"login": "ada"},
+                "state": "APPROVED",
+                "submittedAt": "2026-10-23T06:00:00Z",
+            },
+        ],
+        "comments": [],
+    },
+    {
+        "number": 42,
+        "body": "",
+        "createdAt": "2026-10-24T00:00:00Z",
+        "updatedAt": "2026-10-24T12:00:00Z",
+        "author": {"login": "dependabot[bot]"},
+        "reviews": [],
+        "comments": [
+            {"author": {"login": "ada"}, "createdAt": "2026-10-24T01:00:00Z"},
+        ],
+    },
+    {
+        "number": 43,
+        "body": "",
+        "createdAt": "2026-10-25T00:00:00Z",
+        "updatedAt": "2026-10-25T12:00:00Z",
+        "author": {"login": "pat"},
+        "reviews": [],
+        "comments": [],
+    },
+]
+with open(all_path, "w", encoding="utf-8") as handle:
+    json.dump(all_prs, handle)
+    handle.write("\n")
+with open(open_path, "w", encoding="utf-8") as handle:
+    json.dump([], handle)
+    handle.write("\n")
+PY
+run_script --repo "$default_repo" --since "$default_since" --until "$default_until"
+assert_status 0
+assert_empty "$stderr_file" stderr
+cat > "$expected_file" << 'EOF'
+| time to first human review agent hours | 1.5 |
+| time to first human review agent p75 hours | 2.0 |
+| time to first human review agent over 24h | 0 |
+| time to first human review agent sample | 2 |
+| time to first human review agent omitted | 0 |
+| time to first human review human hours | 30.0 |
+| time to first human review human p75 hours | 30.0 |
+| time to first human review human over 24h | 1 |
+| time to first human review human sample | 1 |
+| time to first human review human omitted | 1 |
+| wait before human pickup hours | 2.0 |
+| wait before human pickup p75 hours | 30.0 |
+| wait before human pickup over 24h | 1 |
+| time in human review hours | 1.5 |
+| time in human review p75 hours | 3.0 |
+| time in human review sample | 2 |
+EOF
+assert_same "$split_rows_file" "$expected_file" "split rows"
 assert_no_mutations
 
 # The reporter prints non-empty captured output and does not die on its own
