@@ -1,13 +1,54 @@
 # Changelog
+## 2026-12-09 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
 
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## 2026-12-11 (watcher requeues orphaned factory:building issues)
+
+### Fixed
+
+- At build-lane startup the watcher (`requeue_orphaned_building` in `scripts/watcher/watch.sh`, which `watch.new.sh` runs) now moves an open `factory:building` issue back to `factory:ready` when no open PR comes from a `factory/<num>-*` branch and no open PR body closes or references it. It logs `requeue orphaned building <repo>#<num>` and posts one short comment. It runs under `state/build-claim.lock`; dry-run only logs. An issue with an open PR (for example an approved fix round) is left alone. This frees `max_issues_in_flight` after a restart mid-build. New `scripts/test-watcher-orphan-building.sh` (not yet in the `factory.yml` test command, a protected path) (#662).
+
+## 2026-12-10 (station image installs ripgrep)
+
+### Fixed
+
+- `containers/station/Containerfile` now installs `ripgrep`, so opencode's `grep` and `glob` tools work inside a station. New offline `scripts/test-station-image-packages.sh` fails if it is dropped (#632).
+
+## 2026-12-10 (watcher records a red check before it starts a fix)
+
+### Added
+
+- The live watcher now runs `scripts/gate-issue.sh` before the CI fix path (`record_red_check` in `scripts/watcher/watch.sh`), so `<work-order>.red-record` gets one `<name> <new|seen-before> maintainer` line per red required check. A `new` failure still goes to the fix path while rounds remain; a `seen-before` failure (gate-issue reports `blocked` and no check is new) starts no second fix. If `gate-issue.sh` is missing or fails, or the branch is not `factory/<N>-*`, the fix path goes on as before. The 3-round cap is unchanged. New `scripts/test-watcher-red-record.sh` with fake gh output; no existing test changed (#227).
 
 ## 2026-12-09 (opencode builds use the operator's provider config)
 
 ### Fixed
 
 - An opencode build now sees the operator's `OPENCODE_CONFIG_CONTENT`, so a build can run on a keyless LAN Ollama. `run_opencode_builder` in `scripts/run-work-order.sh` keeps only that config's provider and model keys (`$schema`, `provider`, `model`, `small_model`, `enabled_providers`, `disabled_providers`) and applies the builder's `permission` and `autoupdate` on top, so the deny rules cannot be loosened. Anything that is not a JSON object stops the build before opencode starts, without printing it. The merged config reaches the builder container by name (`--env OPENCODE_CONFIG_CONTENT`), never on argv. New cases in `scripts/test-run-work-order.sh` and `scripts/test-run-work-order-container.sh`; none changed (#628).
+
+## 2026-12-09 (station 07 release procedure)
+
+### Added
+
+- `docs/stations/07-release.md`: the station 07 release procedure. Input `factory:release`, Scott approves production, the approval comment records approver, environment name and deployment id, a successful deploy hands a `factory:done` candidate to 08 Observe, and a failed approval or deploy sets `factory:blocked` with a comment naming why and who must act. Links the rollback runbook. Docs only (#607).
+
+## 2026-12-09 (station 05 review page)
+
+### Added
+
+- `docs/stations/05-review.md`: station 05 Review's owner, input, output, labels, depth rule, open-PR cap, success metrics (with the script for each) and definition of done, linking to the briefs and scripts (#605).
+
+## 2026-12-09 (watcher counts only the latest run per check)
+
+### Fixed
+
+- The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
 
 ## 2026-12-08 (model per job kind, one agent run at a time)
 
@@ -23,17 +64,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The station image installs a pinned opencode CLI (`OPENCODE_VERSION` in `scripts/build-station-image.sh`); the station tag is now `localhost/factory-station:claude-2.1.322-opencode-1.19.6-gh-2.103.3`. **Hosts must rebuild and export the new tag as `FACTORY_CONTAINER_IMAGE`.** For `FACTORY_PROVIDER=opencode`, `scripts/container-env.sh` forwards `OPENCODE_CONFIG_CONTENT` and `FACTORY_MODEL` by name, and a set `OPENCODE_CONFIG_CONTENT` stands in for an API key, in `scripts/watcher-preflight.sh` too. `containers/watcher/dind-setup.sh` appends the space-separated EREs in `FACTORY_EGRESS_ALLOW_EXTRA` to the proxy allowlist as written, with no glob expansion (unset changes nothing); compose passes it to `dind-setup` from `containers/watcher/.env`. See "Local models (Ollama)" in `adapters/README.md`. Existing test changed only for the new tag shape in `scripts/test-watcher-compose.sh` (#596).
 
-## 2026-12-09 (watcher counts only the latest run per check)
-
-### Fixed
-
-- The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
-## 2026-12-09 (offline report of retirable work orders)
+## 2026-12-08 (build lane builds per cycle)
 
 ### Added
 
-- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
-
+- Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
