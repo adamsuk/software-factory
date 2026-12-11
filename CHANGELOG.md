@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-11 (watcher requeues orphaned factory:building issues)
+
+### Fixed
+
+- At build-lane startup the watcher (`requeue_orphaned_building` in `scripts/watcher/watch.sh`, which `watch.new.sh` runs) now moves an open `factory:building` issue back to `factory:ready` when no open PR comes from a `factory/<num>-*` branch and no open PR body closes or references it. It logs `requeue orphaned building <repo>#<num>` and posts one short comment. It runs under `state/build-claim.lock`; dry-run only logs. An issue with an open PR (for example an approved fix round) is left alone. This frees `max_issues_in_flight` after a restart mid-build. New `scripts/test-watcher-orphan-building.sh` (not yet in the `factory.yml` test command, a protected path) (#662).
+
 ## 2026-12-10 (station image installs ripgrep)
 
 ### Fixed

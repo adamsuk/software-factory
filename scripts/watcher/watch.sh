@@ -4760,6 +4760,66 @@ count_open_in_flight() {
   printf '%s %s %s %s %s' "$total" "$building" "$gate" "$review" "$merge"
 }
 
+# Requeue orphaned factory:building issues (#662). A restart mid-build leaves
+# the issue labelled factory:building with nothing building it. Run once at
+# build-lane startup, so no build is running in this process. Under
+# build-claim.lock, an open factory:building issue in REPOS is orphaned when no
+# open PR in REPOS comes from a factory/<num>-* branch and no open PR body
+# closes or references it (#N in the same repo, or owner/repo#N). Anything else
+# (for example an approved fix round on an open PR) is left alone. If a list
+# fails nothing is requeued. DRY only logs.
+requeue_orphaned_building() {
+  local repo prs_all="[]" tmp issues num r hit
+  mkdir -p "$STATE"
+  {
+    if ! flock -w 180 6; then
+      log "orphan check: build claim lock failed"
+      return 0
+    fi
+    for r in "${REPOS[@]}"; do
+      tmp=$(timeout 60 gh pr list -R "$r" --state open --limit 300 \
+        --json number,headRefName,body 2>/dev/null) || {
+        log "orphan check: could not list PRs in ${r}; skipping"
+        return 0
+      }
+      prs_all=$(jq -c --arg r "$r" --argjson add "${tmp:-[]}" \
+        '. + ($add | map(. + {repo:$r}))' <<< "$prs_all" 2>/dev/null) || {
+        log "orphan check: bad PR list for ${r}; skipping"
+        return 0
+      }
+    done
+    for repo in "${REPOS[@]}"; do
+      repo_ok "$repo" || continue
+      issues=$(timeout 60 gh issue list -R "$repo" --state open --label factory:building \
+        --limit 300 --json number --jq '.[].number' 2>/dev/null) || {
+        log "orphan check: could not list issues in ${repo}; skipping"
+        continue
+      }
+      while IFS= read -r num; do
+        [[ $num =~ ^[0-9]+$ ]] || continue
+        hit=$(jq -r --arg repo "$repo" --arg n "$num" '
+          [ .[] | select(
+              (.headRefName | startswith("factory/" + $n + "-"))
+              or ((.body // "") | test("(^|[^A-Za-z0-9_/.-])" + ($repo | gsub("[.]"; "[.]")) + "#" + $n + "([^0-9]|$)"))
+              or (.repo == $repo and ((.body // "") | test("(^|[^A-Za-z0-9_/.-])#" + $n + "([^0-9]|$)")))
+          ) ] | length' <<< "$prs_all" 2>/dev/null) || continue
+        [[ $hit == 0 ]] || continue
+        log "requeue orphaned building ${repo}#${num}"
+        if (( DRY )); then
+          note "DRY-RUN would set ${repo}#${num} factory:ready and comment"
+          continue
+        fi
+        if swap_factory_label "$repo" "$num" "factory:ready"; then
+          timeout 60 gh issue comment "$num" -R "$repo" --body \
+            "The watcher restarted while this was building, and no PR or branch for it exists. Moved back to factory:ready so it can be picked up again." \
+            >/dev/null 2>&1 || log "orphan comment failed ${repo}#${num}"
+        fi
+      done <<< "$issues"
+    done
+  } 6>>"${STATE}/build-claim.lock"
+  return 0
+}
+
 claim_build_issue() {
   local repo=$1 num=$2
   local names="" name ready=0 building=0 rc=0 cap=0 inflight=0
@@ -6278,6 +6338,9 @@ main() {
     exit 0
   fi
   log "factory-watch start pid=$$ once=${ONCE} dry=${DRY} lane=${LANE}"
+  if [[ $LANE == build && $WATCHER_BUILDS == on ]]; then
+    requeue_orphaned_building || true
+  fi
   while true; do
     cycle || log "cycle error"
     if (( ONCE )); then
