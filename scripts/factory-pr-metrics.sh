@@ -58,6 +58,18 @@
 # counted. Omitted pull requests (no human review or comment) are not in this
 # count. The comparison uses the unrounded duration, so one second over 24
 # hours counts even when both print as 24.0 hours.
+#
+# The same three figures (median, p75, over 24h) and the sample size are also
+# printed per author kind: "agent" rows for pull requests whose author is a bot
+# by the rule above (a [bot] login or a GitHub App), "human" rows for the rest.
+# A pull request with no author field counts as human. The overall rows stay.
+#
+# Wait and review split. Wait is open to the first human event (the same
+# duration as the overall time to first human review). Time in review is the
+# first human event to the first human APPROVED or CHANGES_REQUESTED review.
+# Pull requests with no such decision are omitted from the review sample only.
+# A decision that precedes the first human event (cannot happen with the same
+# data) is clamped to zero. Both use the human rule above, so bots never count.
 set -euo pipefail
 
 export LC_ALL=C
@@ -132,7 +144,7 @@ if ! gh pr list \
   --state all \
   --limit 200 \
   --search "updated:>=${since}" \
-  --json number,body,state,headRefName,updatedAt,reviews,createdAt,comments \
+  --json number,body,state,headRefName,updatedAt,reviews,createdAt,comments,author \
   >"$all_file" 2>/dev/null; then
   exit 7
 fi
@@ -244,6 +256,34 @@ def first_human_at(pr, opened):
                 continue
             consider(parse_instant(comment.get("createdAt")))
     return best
+
+
+def first_decision_at(pr, opened):
+    # Earliest non-bot APPROVED or CHANGES_REQUESTED review at or after open.
+    best = None
+    reviews = pr.get("reviews")
+    if not isinstance(reviews, list):
+        return None
+    for review in reviews:
+        if not isinstance(review, dict):
+            continue
+        if review.get("state") not in ("APPROVED", "CHANGES_REQUESTED"):
+            continue
+        if author_is_bot(review.get("author"), LOOKED_UP_BOTS):
+            continue
+        instant = parse_instant(review.get("submittedAt"))
+        if instant is None or instant < opened:
+            continue
+        if best is None or instant < best:
+            best = instant
+    return best
+
+
+def pr_is_agent_authored(pr):
+    author = pr.get("author")
+    if not isinstance(author, dict):
+        return False
+    return author_is_bot(author, LOOKED_UP_BOTS)
 
 
 def seconds_between(start, end):
@@ -438,17 +478,47 @@ def main():
 
     ttfr_seconds = []
     ttfr_omitted = 0
+    by_kind = {"agent": [], "human": []}
+    omitted_kind = {"agent": 0, "human": 0}
+    review_seconds = []
     for pr in kept_source:
         if not isinstance(pr, dict):
             continue
         opened = parse_instant(pr.get("createdAt"))
         if not in_window(opened):
             continue
+        kind = "agent" if pr_is_agent_authored(pr) else "human"
         first = first_human_at(pr, opened)
         if first is None:
             ttfr_omitted += 1
+            omitted_kind[kind] += 1
             continue
-        ttfr_seconds.append(seconds_between(opened, first))
+        wait = seconds_between(opened, first)
+        ttfr_seconds.append(wait)
+        by_kind[kind].append(wait)
+        decision = first_decision_at(pr, opened)
+        if decision is not None:
+            review_seconds.append(max(seconds_between(first, decision), Decimal(0)))
+
+    kind_rows = ""
+    for kind in ("agent", "human"):
+        samples = by_kind[kind]
+        label = f"time to first human review {kind}"
+        kind_rows += (
+            f"| {label} hours | {format_median_hours(samples)} |\n"
+            f"| {label} p75 hours | {format_p75_hours(samples)} |\n"
+            f"| {label} over 24h | {count_over_24h(samples)} |\n"
+            f"| {label} sample | {len(samples)} |\n"
+            f"| {label} omitted | {omitted_kind[kind]} |\n"
+        )
+    split_rows = (
+        f"| wait before human pickup hours | {format_median_hours(ttfr_seconds)} |\n"
+        f"| wait before human pickup p75 hours | {format_p75_hours(ttfr_seconds)} |\n"
+        f"| wait before human pickup over 24h | {count_over_24h(ttfr_seconds)} |\n"
+        f"| time in human review hours | {format_median_hours(review_seconds)} |\n"
+        f"| time in human review p75 hours | {format_p75_hours(review_seconds)} |\n"
+        f"| time in human review sample | {len(review_seconds)} |\n"
+    )
 
     if scored == 0:
         first_green = "n/a"
@@ -473,6 +543,8 @@ def main():
         f"| time to first human review over 24h | {count_over_24h(ttfr_seconds)} |\n"
         f"| time to first human review sample | {len(ttfr_seconds)} |\n"
         f"| time to first human review omitted | {ttfr_omitted} |\n"
+        + kind_rows
+        + split_rows
     )
 
 
