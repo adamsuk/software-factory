@@ -4722,13 +4722,22 @@ step_fix_fallback() {
 # factory:* label, is not counted. Summed over REPOS. Caller holds
 # build-claim.lock. Returns 1 if a list fails.
 count_open_in_flight() {
-  local repo tmp line
+  local repo tmp line lbl part parts
   local total=0 building=0 gate=0 review=0 merge=0
   local n_total n_building n_gate n_review n_merge
   for repo in "${REPOS[@]}"; do
     tmp=$(mktemp "${TMPDIR:-/tmp}/in-flight.XXXXXX") || return 1
-    if ! timeout 60 gh issue list -R "$repo" --state open --limit 300 \
-        --json number,state,labels >"$tmp" 2>/dev/null; then
+    # One server-side query per in-flight label, so the count does not depend
+    # on how many unrelated issues are open. Merge and dedupe by number: an
+    # issue with two in-flight labels appears in two lists. Any failure fails
+    # closed.
+    parts=()
+    for lbl in factory:building factory:gate factory:review factory:merge; do
+      part=$(timeout 60 gh issue list -R "$repo" --state open --label "$lbl" \
+          --limit 5000 --json number,state,labels 2>/dev/null) || { rm -f "$tmp"; return 1; }
+      parts+=("$part")
+    done
+    if ! printf '%s\n' "${parts[@]}" | jq -s 'add | unique_by(.number)' >"$tmp" 2>/dev/null; then
       rm -f "$tmp"
       return 1
     fi
