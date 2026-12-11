@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-11 (post-deploy check holds factory:done)
+
+### Added
+
+- A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
+
 ## 2026-12-10 (station image installs ripgrep)
 
 ### Fixed
