@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 (Test assertions fails on an added skip)
+
+### Added
+
+- `scripts/check-test-assertions.sh` now also fails when a PR adds a skip (an early `exit 0`, `if false`, or a commented-out test case) to an existing `scripts/test-*.sh`, unless `approved-test-change` is present. New test scripts are unaffected. Fixtures added to `scripts/test-check-test-assertions.sh` (#651).
+
 ## 2026-12-11 (station containers can install npm packages)
 
 ### Changed
