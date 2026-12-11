@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-11 (station containers can install npm packages)
 
 ### Changed
