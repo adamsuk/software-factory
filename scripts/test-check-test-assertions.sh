@@ -104,4 +104,24 @@ make_repo "$work/r9" "$base" "$base"
 [[ "$(code_of "$work/r9" --label-present maybe)" == "2" ]] || fail "expected exit 2"
 pass
 
+tname="an early exit 0 added to an existing test fails"
+make_repo "$work/r10" "$base" 'exit 0'$'\n'"$base"
+[[ "$(code_of "$work/r10")" == "1" ]] || fail "added skip must fail"
+out=$(run_check "$work/r10" || true)
+[[ "$out" == *"skip added"* ]] || fail "no skip explanation"
+[[ "$(code_of "$work/r10" --label-present yes)" == "0" ]] || fail "label should pass it"
+pass
+
+tname="a commented-out test case fails"
+make_repo "$work/r11" 'echo hi'$'\n''pass_it' 'echo hi'$'\n''# pass_it'
+[[ "$(code_of "$work/r11")" == "1" ]] || fail "commented-out case must fail"
+pass
+
+tname="a wholly new test script with exit 0 passes"
+make_repo "$work/r12" "$base" "$base"
+printf '%s\n' "$base" 'exit 0' > "$work/r12/scripts/test-new.sh"
+git -C "$work/r12" add -A && git -C "$work/r12" commit -q -m new
+[[ "$(code_of "$work/r12")" == "0" ]] || fail "new test must pass"
+pass
+
 echo "all check-test-assertions tests passed"
