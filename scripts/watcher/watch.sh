@@ -1511,6 +1511,50 @@ parse_close_targets() {
   done < <(printf '%s\n' "$body" | grep -oiE "$close_re" || true)
 }
 
+# Work order text for an issue (#231), read from the home repo's main:
+# agents/work-orders/<owner>_<repo>-<num>.md. Prints nothing when absent.
+work_order_text() {
+  local target=$1 num=$2 name
+  name="${target//\//_}-${num}.md"
+  timeout 60 gh api "repos/${HOME_REPO}/contents/agents/work-orders/${name}?ref=main" \
+    --jq '.content' 2>/dev/null | base64 -d 2>/dev/null || true
+}
+
+# Locate scripts/check-post-deploy.sh beside this script or one level up.
+post_deploy_script() {
+  local dir candidate
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  for candidate in "${dir}/check-post-deploy.sh" "${dir}/../check-post-deploy.sh"; do
+    [[ -f $candidate ]] && { printf '%s\n' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+# Post-deploy gate (#231). Return 0 when factory:done may be applied: the work
+# order names no check, or the named check passed. Return 1 when a check is
+# named and has not passed (mismatch, unreachable, script missing).
+post_deploy_ok() {
+  local target=$1 num=$2 text fm url status contains script out
+  text=$(work_order_text "$target" "$num")
+  fm=$(printf '%s\n' "$text" | awk 'NR==1 && $0!="---" {exit} NR>1 && $0=="---" {exit} NR>1 {print}')
+  url=$(printf '%s\n' "$fm" | sed -n 's/^post_deploy_url:[[:space:]]*//p' | head -1 | tr -d '"\047\r')
+  [[ -n $url ]] || return 0
+  status=$(printf '%s\n' "$fm" | sed -n 's/^post_deploy_status:[[:space:]]*//p' | head -1 | tr -d '"\047\r')
+  contains=$(printf '%s\n' "$fm" | sed -n 's/^post_deploy_contains:[[:space:]]*//p' | head -1 | tr -d '\r' | sed 's/^"\(.*\)"$/\1/')
+  if ! script=$(post_deploy_script); then
+    log "post-deploy check script missing for ${target}#${num}"
+    return 1
+  fi
+  local -a args=("$url" "${status:-200}")
+  [[ -n $contains ]] && args+=("$contains")
+  if out=$(bash "$script" "${args[@]}" 2>&1); then
+    log "post-deploy check passed ${target}#${num}: ${out}"
+    return 0
+  fi
+  log "post-deploy check failed ${target}#${num}: ${out}"
+  return 1
+}
+
 mark_linked_done() {
   local pr_repo=$1 body=$2
   local target num
@@ -1518,6 +1562,10 @@ mark_linked_done() {
   while read -r target num; do
     [[ -n ${target:-} && -n ${num:-} ]] || continue
     saw=0
+    if ! post_deploy_ok "$target" "$num"; then
+      note "factory:done withheld ${target}#${num}: named post-deploy check has not passed"
+      continue
+    fi
     swap_factory_label "$target" "$num" "factory:done" || log "done-label failed ${target}#${num}"
   done < <(parse_close_targets "$pr_repo" "$body")
   return "$saw"
