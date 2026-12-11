@@ -3,6 +3,12 @@
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2026-12-11 (test-watcher-tree.sh is locale independent)
+
+### Fixed
+
+- `scripts/test-watcher-tree.sh` sorts the `scripts/watcher` file list with `LC_ALL=C sort`, so the exact-tree check passes outside the C locale (`README.md` no longer sorts after `push-protected.sh`). The expected list and the assertion are unchanged. No other `scripts/test-*.sh` compares `sort` output with a fixed list (#574).
+
 ## 2026-12-11 (watcher requeues orphaned factory:building issues)
 
 ### Fixed
