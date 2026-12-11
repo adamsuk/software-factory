@@ -1,9 +1,4 @@
 # Changelog
-## 2026-12-09
-
-### Fixed
-
-- The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
@@ -31,6 +26,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - The live watcher now runs `scripts/gate-issue.sh` before the CI fix path (`record_red_check` in `scripts/watcher/watch.sh`), so `<work-order>.red-record` gets one `<name> <new|seen-before> maintainer` line per red required check. A `new` failure still goes to the fix path while rounds remain; a `seen-before` failure (gate-issue reports `blocked` and no check is new) starts no second fix. If `gate-issue.sh` is missing or fails, or the branch is not `factory/<N>-*`, the fix path goes on as before. The 3-round cap is unchanged. New `scripts/test-watcher-red-record.sh` with fake gh output; no existing test changed (#227).
+
+## 2026-12-09
+
+### Fixed
+
+- The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
 ## 2026-12-09 (opencode builds use the operator's provider config)
 
