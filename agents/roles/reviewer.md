@@ -55,8 +55,9 @@ target repo's `.github/factory.yml` and `AGENTS.md`.
    blast radius. They stay separate from that verdict and from the should-fix
    count. Write them fresh for the head under review, and name that head's
    SHA. A record for an older head does not count, including when step 5
-   re-reviews only the new commits. `scripts/watcher` does not record these
-   four fields today.
+   re-reviews only the new commits. `scripts/watcher` records them too:
+   `ir_post_comment` posts the four fields and the full 40-character head SHA
+   in one record per head.
    - **Agreed behaviour.** What this head was supposed to do, from the
      acceptance criteria and the work order.
    - **Checks that ran.** The checks that ran on this head, and what they
@@ -103,8 +104,10 @@ findings not blocking list, and the Needs a person list only when that list
 is non-empty. Those lists are the saved `fix`, `dismissed`, and `escalate`
 fields. `ir_save_result` stores verdict, summary, fix, dismissed, escalate,
 sha, and at. The independent-review prompt requires verdict, summary, fix,
-dismissed, and escalate. `scripts/watcher` does not record agreed behaviour,
-the checks that ran, behaviour nobody asked for, or blast radius today.
+dismissed, and escalate. `scripts/watcher` also records agreed behaviour,
+the checks that ran, behaviour nobody asked for, and blast radius:
+`ir_post_comment` posts those four fields with the full head SHA, one record
+per head.
 
 ## Cost mode
 
