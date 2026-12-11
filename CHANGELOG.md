@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `containers/station/Containerfile` now installs `ripgrep`, so opencode's `grep` and `glob` tools work inside a station. New offline `scripts/test-station-image-packages.sh` fails if it is dropped (#632).
 
+## 2026-12-10 (Ollama egress docs for shell-started watchers)
+
+### Changed
+
+- `adapters/README.md` ("Local models (Ollama)"): `FACTORY_EGRESS_ALLOW_EXTRA` is read only by `containers/watcher/dind-setup.sh` (the Compose watcher). Added the steps for a shell-started watcher, which uses the Quadlet proxy: add the host to `containers/egress-proxy/allowlist.txt` (baked into the image), rebuild, restart `factory-egress-proxy.service` (#631).
+
 ## 2026-12-10 (watcher records a red check before it starts a fix)
 
 ### Added
