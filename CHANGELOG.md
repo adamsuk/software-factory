@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
 ## 2026-12-11 (station containers can install npm packages)
 
 ### Changed

@@ -1,0 +1,46 @@
+name: release
+
+# Attests the source archive of each release (#654) and fails the release if
+# `gh attestation verify` does not pass. The archive is only uploaded after
+# the verify step succeeds.
+on:
+  release:
+    types: [published]
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # attach the archive to the release
+      id-token: write      # sign the provenance
+      attestations: write  # store the attestation
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build source archive
+        run: |
+          set -euo pipefail
+          name="software-factory-${TAG}.tar.gz"
+          git archive --format=tar.gz --prefix="software-factory-${TAG}/" -o "$name" HEAD
+          echo "ARCHIVE=$name" >> "$GITHUB_ENV"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409f2 # v2.4.0
+        with:
+          subject-path: ${{ env.ARCHIVE }}
+
+      - name: Verify attestation
+        run: gh attestation verify "$ARCHIVE" --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload archive to the release
+        run: gh release upload "$TAG" "$ARCHIVE" --clobber --repo "$GITHUB_REPOSITORY"
