@@ -1,15 +1,13 @@
 # Changelog
 
-## 2026-12-11 (PR metrics split by author kind and wait vs review)
-
-### Added
-
-- `scripts/factory-pr-metrics.sh` now prints time to first human review (median, p75, over 24h, sample, omitted) separately for agent-authored PRs (`[bot]` logins and GitHub Apps) and human-authored PRs. It also prints the wait before a human picks a PR up apart from the time in human review (first human event to first human approval or changes-requested review). The bot rule is unchanged and the overall rows stay. It now asks `gh pr list` for the `author` field. New cases in `scripts/test-factory-pr-metrics.sh` (fixture data and new cases only; no existing assertion changed except the `gh pr list --json` field list) (#652).
-
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 2026-12-11 (watcher requeues orphaned factory:building issues)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` now prints time to first human review (median, p75, over 24h, sample, omitted) separately for agent-authored PRs (`[bot]` logins and GitHub Apps) and human-authored PRs. It also prints the wait before a human picks a PR up apart from the time in human review (first human event to first human approval or changes-requested review). The bot rule is unchanged and the overall rows stay. It now asks `gh pr list` for the `author` field. New cases in `scripts/test-factory-pr-metrics.sh` (fixture data and new cases only; no existing assertion changed except the `gh pr list --json` field list) (#652).
 
 ### Fixed
 
