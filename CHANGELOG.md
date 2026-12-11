@@ -45,6 +45,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The live watcher now runs `scripts/gate-issue.sh` before the CI fix path (`record_red_check` in `scripts/watcher/watch.sh`), so `<work-order>.red-record` gets one `<name> <new|seen-before> maintainer` line per red required check. A `new` failure still goes to the fix path while rounds remain; a `seen-before` failure (gate-issue reports `blocked` and no check is new) starts no second fix. If `gate-issue.sh` is missing or fails, or the branch is not `factory/<N>-*`, the fix path goes on as before. The 3-round cap is unchanged. New `scripts/test-watcher-red-record.sh` with fake gh output; no existing test changed (#227).
 
+## 2026-12-09 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
+
 ## 2026-12-09 (opencode builds use the operator's provider config)
 
 ### Fixed
