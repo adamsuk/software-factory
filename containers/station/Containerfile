@@ -47,3 +47,8 @@ RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" \
 # the provider credential and a GitHub token by name at start.
 ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_AUTOUPDATER=1
+
+# The proxy allows registry.npmjs.org so builds can run `npm ci` for a repo's
+# tests. Dependency install scripts never run here: a package's postinstall
+# would run beside the GitHub and model credentials. npm and pnpm read this.
+ENV npm_config_ignore_scripts=true
