@@ -3,3 +3,4 @@
 ^api\.github\.com$
 ^github\.com$
 ^cli-chat-proxy\.grok\.com$
+^registry\.npmjs\.org$
