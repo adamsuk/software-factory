@@ -184,15 +184,31 @@ cmd_triage() {
   fi
   text="${marker}"$'\n'"<!-- factory:triage status=${status} -->"$'\n'"${text}"
   json=$(read_issue) || die 7 "could not read issue"
+  local flip=0
   if printf '%s\n' "$json" | first_line_is "$marker"; then
-    if ! printf '%s\n' "$json" | jq -e --arg m "$marker" \
-      --arg s "<!-- factory:triage status=${status} -->" '
-        [.comments[]? | ((.body // "") | split("\n") | map(gsub("\r$"; "")))
-          | select(.[0] == $m)]
-        | all(.[]; .[1] == $s)
-      ' >/dev/null; then
-      die 4 "triage status differs or is not recorded on ${issue_repo}#${issue}"
-    fi
+    # Same status as every earlier triage comment (or as the latest one): a
+    # retry. A differing status is allowed only when the maintainer (the
+    # approver login, else the repo owner) commented after the latest triage
+    # comment, so a station cannot flip its own verdict (#639).
+    local approver=${FACTORY_APPROVER_LOGIN:-${issue_repo%%/*}} verdictmode
+    verdictmode=$(printf '%s\n' "$json" | jq -r --arg m "$marker" \
+      --arg s "<!-- factory:triage status=${status} -->" --arg a "$approver" '
+        [.comments[]? | {who: (.author.login // ""),
+            lines: ((.body // "") | split("\n") | map(gsub("\r$"; "")))}] as $c
+        | [$c | to_entries[] | select(.value.lines[0] == $m)] as $t
+        | if ($t | all(.[]; .value.lines[1] == $s)) then "same"
+          elif ($t | last | .value.lines[1]) == $s then "same"
+          elif ($t | last | .key) as $k
+               | any($c[$k + 1:][]; .who == $a) then "flip"
+          else "refuse" end
+      ') || die 7 "could not read triage comments"
+    case "$verdictmode" in
+      same) ;;
+      flip) flip=1 ;;
+      *) die 4 "triage status differs or is not recorded on ${issue_repo}#${issue}" ;;
+    esac
+  fi
+  if [[ "$flip" -eq 0 ]] && printf '%s\n' "$json" | first_line_is "$marker"; then
     local want="factory:ready"
     if [[ "$status" == "blocked" ]]; then
       want="factory:blocked"

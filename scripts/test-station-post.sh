@@ -193,6 +193,57 @@ assert_eq "$(label_names)" "factory:triage"
 assert_eq "$(comment_count)" "1"
 jq -e -s 'all(.[]; .[0:2] == ["issue", "view"])' "$MOCK/log" >/dev/null || fail "legacy retry wrote to GitHub"
 
+blocked_then() {
+  # Older blocked triage comment, then the given extra comments.
+  reset_issue "factory:blocked"
+  jq --argjson extra "$1" \
+    '.comments = [{author: {login: "software-factory-line"}, body: "<!-- factory:triage -->\n<!-- factory:triage status=blocked -->\nQuestions"}] + $extra' \
+    "$MOCK/issue.json" > "$root/issue.json"
+  mv "$root/issue.json" "$MOCK/issue.json"
+  : > "$MOCK/log"
+}
+
+tname="triage blocked to ready after a newer maintainer comment"
+blocked_then '[{"author": {"login": "acme"}, "body": "Answers"}]'
+"$post" triage --repo acme/widgets --issue 7 --status ready --body-file "$root/triage.md" >/dev/null
+assert_eq "$(label_names)" "factory:ready"
+assert_eq "$(comment_count)" "3"
+assert_eq "$(jq -r '.comments[-1].body | split("\n")[1]' "$MOCK/issue.json")" "<!-- factory:triage status=ready -->"
+tname="triage retry after the flip posts no second comment"
+set +e
+"$post" triage --repo acme/widgets --issue 7 --status ready --body-file "$root/triage.md" >"$root/err" 2>&1
+rc=$?
+set -e
+assert_eq "$rc" "4"
+assert_eq "$(comment_count)" "3"
+
+tname="triage blocked to ready refused without a maintainer comment"
+blocked_then '[]'
+set +e
+"$post" triage --repo acme/widgets --issue 7 --status ready --body-file "$root/triage.md" >"$root/err" 2>&1
+rc=$?
+set -e
+assert_eq "$rc" "4"
+assert_eq "$(label_names)" "factory:blocked"
+assert_eq "$(comment_count)" "1"
+
+tname="triage blocked to ready refused for a non-maintainer comment"
+blocked_then '[{"author": {"login": "stranger"}, "body": "me too"}]'
+set +e
+"$post" triage --repo acme/widgets --issue 7 --status ready --body-file "$root/triage.md" >"$root/err" 2>&1
+rc=$?
+set -e
+assert_eq "$rc" "4"
+assert_eq "$(comment_count)" "2"
+
+tname="triage honours FACTORY_APPROVER_LOGIN"
+blocked_then '[{"author": {"login": "acme"}, "body": "owner, not approver"}]'
+set +e
+FACTORY_APPROVER_LOGIN=boss "$post" triage --repo acme/widgets --issue 7 --status ready --body-file "$root/triage.md" >"$root/err" 2>&1
+rc=$?
+set -e
+assert_eq "$rc" "4"
+
 tname="pickup"
 reset_issue "factory:ready"
 out=$("$post" pickup --repo acme/widgets --issue 7 --branch factory/7-widgets)
