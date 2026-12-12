@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-12 (tests run inside the station image)
+
+### Changed
+
+- `scripts/run-work-order.sh` now runs the work order's `test_command` in the station image (same runtime, image and restricted network as the builder, only the clone mounted, no model credential or GitHub token), so the box and CI share GNU `find` and `date`, jq 1.7+ and python3 with PyYAML. The Containerfile names `coreutils` and `findutils` explicitly. `agents.test_command` in `.github/factory.yml` runs every `scripts/test-*.sh` again. New `scripts/test-run-work-order-tests-container.sh`; existing tests: none changed (#164).
+
 ## 2026-12-11 (progressive release in station 07)
 
 ### Added
