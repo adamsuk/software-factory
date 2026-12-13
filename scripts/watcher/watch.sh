@@ -1835,18 +1835,13 @@ run_grok_once() {
     # foreman. The orders directory is mounted read-write below, for every
     # provider, and the sandbox and deny rules are the same for all of them.
     foreman) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
-    # conflict (#406): writes to a target-repo checkout, so, like review, the
-    # adapter comes from the home-repo clone and the checkout is --workdir. The
-    # role is foreman, the write-capable role, as for plan and foreman. The
-    # sandbox and deny rules are the same for every provider.
-    conflict) provider=${FACTORY_PROVIDER:-grok}; role=foreman ;;
     # fix (#407): edits files in a target-repo PR checkout, so the adapter comes
     # from the home-repo clone and the checkout is --workdir, as for review. The
     # role is builder, the one that writes to a clone (stations/README.md,
     # "Which roles may write"); the fix prompt still forbids commit and push.
     fix) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
-    # conflict (#617): the CHANGELOG-only merge resolution edits a target-repo
-    # checkout, like fix, so the same adapter route, role and model forwarding.
+    # conflict (#406, #617): the CHANGELOG-only merge resolution edits a target-repo
+    # checkout, like fix, so the adapter comes from the home-repo clone, so the same adapter route, role and model forwarding.
     conflict) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
   esac
   if [[ $provider != grok ]]; then
