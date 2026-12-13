@@ -1683,6 +1683,61 @@ main_src=$(declare -f main)
 [[ "$main_src" == *'build_container_command "$dir" "$fenced_order" "$llm_backend"'* ]] || fail "main does not build the container for every back-end"
 [[ "$main_src" == *'run_opencode_builder'* ]] || fail "main does not run the opencode back-end"
 
+# The operator's OPENCODE_CONFIG_CONTENT reaches the opencode builder (#628):
+# its provider and model keys are kept, the builder's deny rules always win,
+# and anything that is not a JSON object stops the build before opencode runs.
+oc_cfg_run() { # operator config ("" for unset); prints the builder's exit code
+  : > "$ow/env.txt"
+  # shellcheck disable=SC2030,SC2031  # subshell-local env on purpose
+  (
+    if [[ -n $1 ]]; then export OPENCODE_CONFIG_CONTENT="$1"; else unset OPENCODE_CONFIG_CONTENT; fi
+    export OC_ENV_DUMP=$ow/env.txt OC_ARGS_DUMP=$ow/args.txt OC_PWD_DUMP=$ow/pwd.txt
+    PATH="$ow/bin:$ORIG_PATH"
+    export PATH
+    dir=$ow/clone rules=$ow/AGENTS.md fenced_order=$ow/fenced.md
+    opencode_bin=opencode gh_config_dir=$ow/ghconfig
+    container_cmd=()
+    run_opencode_builder
+  ) > "$ow/run.out" 2>&1
+  echo $?
+}
+oc_cfg() { grep '^OPENCODE_CONFIG_CONTENT=' "$ow/env.txt" | cut -d= -f2-; }
+
+tname="opencode-config-unset"
+assert_eq "$(oc_cfg_run "")" "0"
+base_cfg=$(oc_cfg)
+assert_eq "$(printf '%s' "$base_cfg" | jq -c 'keys')" '["autoupdate","permission"]'
+
+tname="opencode-config-provider-kept"
+# shellcheck disable=SC2016 # a literal "$schema" key, not an expansion
+op='{"$schema":"https://opencode.ai/config.json","provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://lan:11434/v1"},"models":{"qwen3:8b":{}}}},"model":"ollama/qwen3:8b"}'
+assert_eq "$(oc_cfg_run "$op")" "0"
+cfg=$(oc_cfg)
+assert_eq "$(printf '%s' "$cfg" | jq -r '.provider.ollama.options.baseURL')" "http://lan:11434/v1"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.model')" "ollama/qwen3:8b"
+assert_eq "$(printf '%s' "$cfg" | jq -c '.permission')" "$(printf '%s' "$base_cfg" | jq -c '.permission')"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.autoupdate')" "false"
+
+tname="opencode-config-cannot-loosen"
+op='{"provider":{"ollama":{}},"permission":{"bash":{"git push*":"allow","gh *":"allow"},"webfetch":"allow"},"agent":{"build":{"permission":{"bash":"allow"}}},"autoupdate":true,"mcp":{"x":{"type":"local","command":["x"]}}}'
+assert_eq "$(oc_cfg_run "$op")" "0"
+cfg=$(oc_cfg)
+assert_eq "$(printf '%s' "$cfg" | jq -r '.permission.bash["git push*"]')" "deny"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.permission.bash["gh *"]')" "deny"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.permission.webfetch')" "deny"
+assert_eq "$(printf '%s' "$cfg" | jq -r '.autoupdate')" "false"
+assert_eq "$(printf '%s' "$cfg" | jq -c '[has("agent"), has("mcp")]')" "[false,false]"
+
+tname="opencode-config-invalid"
+rm -f "$ow/args.txt"
+code=$(oc_cfg_run '{"provider": sentinel-628-not-json')
+[[ $code != 0 ]] || fail "invalid OPENCODE_CONFIG_CONTENT did not stop the build"
+[[ ! -e $ow/args.txt ]] || fail "opencode started with an invalid config"
+! grep -q 'sentinel-628' "$ow/run.out" || fail "the invalid config value was printed"
+grep -q 'OPENCODE_CONFIG_CONTENT is not a JSON object' "$ow/run.out" || fail "no message for an invalid config: $(cat "$ow/run.out")"
+code=$(oc_cfg_run '["a","list"]')
+[[ $code != 0 ]] || fail "a non-object OPENCODE_CONFIG_CONTENT did not stop the build"
+
 # --- building guard ---------------------------------------------------------
 # require_building_label runs before git push. Own fake gh; the cases above
 # keep theirs.
@@ -1736,6 +1791,55 @@ guard_line=$(printf '%s\n' "$main_src" | grep -n '^[[:space:]]*require_building_
 push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | cut -d: -f1)
 [[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
   || fail "require_building_label is not before git push (guard=$guard_line push=$push_line)"
+
+# --- size guard before --push (#655) ----------------------------------------
+# A fake station-post.sh records its arguments. The guard measures the branch
+# diff against the merge base with origin/main and compares it with 200 lines.
+size_case() {
+  local lines=$1 want=$2 d=$ROOT/size-$1
+  new_repo "$d"
+  cd "$d"
+  git commit -q --allow-empty -m base
+  git update-ref refs/remotes/origin/main HEAD
+  seq 1 "$lines" > big.txt
+  mkdir -p agents/work-orders
+  seq 1 500 > agents/work-orders/x.md
+  git add big.txt agents
+  git commit -q -m change
+  order=$d.order.md
+  printf '%s\n' '---' 'repo: acme/gh-factory' 'issue_repo: acme/software-factory' \
+    'issue: 78' 'base: main' '---' > "$order"
+  SP_LOG=$d.sp.log
+  : > "$SP_LOG"
+  cat > "$d.sp.sh" << 'EOF'
+#!/usr/bin/env bash
+{ printf '%s\n' "$@"; printf 'body: %s\n' "$(cat "${@: -1}")"; } >> "${SP_LOG:?}"
+EOF
+  chmod +x "$d.sp.sh"
+  RWO_STATION_POST=$d.sp.sh
+  export SP_LOG RWO_STATION_POST
+  run_fail "$want" guard_diff_size
+  unset RWO_STATION_POST
+}
+tname="size-guard-under"
+size_case 100 0
+[[ ! -s "$SP_LOG" ]] || fail "blocked a diff under the threshold: $(cat "$SP_LOG")"
+tname="size-guard-at-line"
+size_case 200 0
+[[ ! -s "$SP_LOG" ]] || fail "blocked a diff at the threshold: $(cat "$SP_LOG")"
+tname="size-guard-over"
+size_case 201 10
+[[ "$captured" == *"201 changed lines"* ]] || fail "missing size: $captured"
+grep -Fxq blocked "$SP_LOG" || fail "station-post blocked not called"
+grep -Fxq acme/software-factory "$SP_LOG" || fail "wrong issue repo"
+grep -Fxq 78 "$SP_LOG" || fail "wrong issue"
+grep -Fq "too large for one work order" "$SP_LOG" || fail "missing comment text"
+tname="size-guard-placement"
+main_src=$(declare -f main)
+guard_line=$(printf '%s\n' "$main_src" | grep -n '^[[:space:]]*guard_diff_size;*$' | head -1 | cut -d: -f1)
+push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | cut -d: -f1)
+[[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
+  || fail "guard_diff_size is not before git push (guard=$guard_line push=$push_line)"
 
 # --- identity is checked in the clone the commit happens in (#581) -----------
 # No global identity, a caller directory with a local one: the old up-front
@@ -1838,6 +1942,40 @@ tname="main-uses-test-path-hits"
 # shellcheck disable=SC2016 # matching the source text, not expanding
 [[ "$(declare -f main)" == *'drop_appended_tests "$start"'* ]] \
   || fail "main does not call drop_appended_tests"
+
+tname="grok-container-bin-and-auth-file"
+gk=$(mktemp -d)
+printf '#!/bin/sh\n' > "$gk/grok"
+chmod +x "$gk/grok"
+printf '{}\n' > "$gk/auth.json"
+: > "$gk/notexec"
+gk_run() ( # env assignments as args; prints the command
+  export FACTORY_CONTAINER_RUNTIME=true FACTORY_CONTAINER_IMAGE=img FACTORY_CONTAINER_NETWORK=none
+  unset XAI_API_KEY FACTORY_GROK_BIN FACTORY_GROK_AUTH_FILE FACTORY_CONTAINER_PROXY
+  for kv in "$@"; do export "${kv?}"; done
+  build_container_command "$gk" "$gk/order.md" grok
+  # shellcheck disable=SC2031  # set by build_container_command in this subshell
+  printf '%s\n' "${container_cmd[@]}"
+)
+out=$(gk_run X=1 FACTORY_GROK_BIN="$gk/grok") || fail "grok bin: build failed"
+grep -qxF -- "$(readlink -f "$gk/grok"):/usr/local/bin/grok:ro" <<< "$out" || fail "grok binary not mounted read-only"
+! grep -q '/factory-home/.grok' <<< "$out" || fail "auth mounted without FACTORY_GROK_AUTH_FILE"
+out=$(gk_run X=1 FACTORY_GROK_AUTH_FILE="$gk/auth.json") || fail "grok auth: build failed"
+grep -qxF -- "$gk/auth.json:/factory-home/.grok/auth.json:ro" <<< "$out" || fail "auth file not mounted read-only"
+grep -qxF -- "/factory-home/.grok" <<< "$out" || fail "no tmpfs over ~/.grok"
+out=$(gk_run XAI_API_KEY=k FACTORY_GROK_AUTH_FILE="$gk/auth.json") || fail "grok key: build failed"
+! grep -q '/factory-home/.grok' <<< "$out" || fail "auth mounted although XAI_API_KEY is set"
+out=$(gk_run X=1) || fail "plain build failed"
+! grep -qE 'usr/local/bin/grok|factory-home/.grok' <<< "$out" || fail "mounts added with neither variable set"
+rc=0
+err=$(gk_run FACTORY_GROK_BIN="$gk/notexec" 2>&1) || rc=$?
+assert_eq "$rc" "9"
+grep -q 'FACTORY_GROK_BIN is not an executable file' <<< "$err" || fail "no bin message: $err"
+rc=0
+err=$(gk_run FACTORY_GROK_AUTH_FILE="relative.json" 2>&1) || rc=$?
+assert_eq "$rc" "9"
+grep -q 'FACTORY_GROK_AUTH_FILE is not a readable file' <<< "$err" || fail "no auth message: $err"
+rm -rf "$gk"
 
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.

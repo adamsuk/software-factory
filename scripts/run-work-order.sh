@@ -15,6 +15,8 @@
 # setup_command, else agents.setup_command from origin/$base:.github/factory.yml
 # (never the working tree), else a Python venv (declared dev/test extras) or a
 # Node install. A custom setup's exported environment carries into test_command.
+# 10: --push refused, the branch diff is over the size/M line (nothing pushed, no
+# PR opened; the issue is commented on and moved to factory:blocked).
 # Grok's commits and leftover changes become one commit on top of the start
 # revision, "<title> (#<issue>)". Commits already on the remote stay put.
 # On --push this script opens or updates the pull request and never merges.
@@ -521,6 +523,38 @@ require_building_label() {
   fi
 }
 
+# Changed lines (added + deleted) of HEAD against its merge base with
+# origin/<base>. Binary files count 0. agents/work-orders/ is bookkeeping and
+# is left out, like the protected-path check does.
+branch_diff_lines() {
+  local base=$1 mb
+  mb=$(git merge-base "origin/$base" HEAD) || die 7 "no merge base with origin/$base"
+  git diff --numstat --no-renames "$mb" HEAD -- . ':(exclude)agents/work-orders' \
+    | awk '{ if ($1 ~ /^[0-9]+$/) n += $1; if ($2 ~ /^[0-9]+$/) n += $2 } END { print n + 0 }'
+}
+
+# Size guard before --push (#655). The limit is m_lines in
+# .github/workflows/size-label.yml (200); read, never changed here. Over it, push
+# nothing, open no PR, comment and move the issue to factory:blocked, exit 10.
+SIZE_GUARD_MAX_LINES=200
+guard_diff_size() {
+  local lines target number body station_post base
+  base=$(field base)
+  [[ -n "$base" ]] || base=main
+  lines=$(branch_diff_lines "$base")
+  [[ "$lines" -gt "$SIZE_GUARD_MAX_LINES" ]] || return 0
+  target=$(field issue_repo)
+  [[ -n "$target" ]] || target=$(field repo)
+  number=$(field issue)
+  station_post=${RWO_STATION_POST:-$RWO_SCRIPT_DIR/station-post.sh}
+  body=$(mktemp)
+  printf '%s\n' "This change is too large for one work order: the branch diff is ${lines} changed lines, over the size/M line of ${SIZE_GUARD_MAX_LINES}. Nothing was pushed and no pull request was opened. Please split the issue into smaller ones." > "$body"
+  "$station_post" blocked --repo "$target" --issue "$number" --body-file "$body" \
+    || { rm -f "$body"; die 7 "could not block ${target}#${number}"; }
+  rm -f "$body"
+  die 10 "diff is ${lines} changed lines, over ${SIZE_GUARD_MAX_LINES}; not pushed, issue blocked for splitting"
+}
+
 # Open or update the pull request on --push, after set_gate_label.
 # issue_repo names the issue's repository; an empty issue_repo means repo.
 # factory:blocked returns without listing, creating, or editing a pull request.
@@ -742,6 +776,7 @@ build_container_command() {
   proxy=$(container_proxy) || exit 9
   container_cmd=(
     "$runtime" run --rm -i
+    --label factory.station=1
     --volume "$dir:$dir"
     --volume "$order:$order:ro"
     --env HOME=/factory-home
@@ -774,6 +809,34 @@ build_container_command() {
   for name in "$@"; do
     [[ -z ${!name:-} ]] || container_cmd+=(--env "$name")
   done
+  # The opencode builder's config, by name (#628): run_opencode_builder sets it
+  # at launch, merged from the operator's config and its own deny rules, so the
+  # value (which may hold a provider key) never reaches argv.
+  [[ "$backend" != opencode ]] || container_cmd+=(--env OPENCODE_CONFIG_CONTENT)
+  # The builder's model (#617): the watcher sets FACTORY_MODEL from
+  # FACTORY_MODEL_BUILD. By name, like the credentials; unset keeps the
+  # back-end's own default.
+  [[ -z ${FACTORY_MODEL:-} ]] || container_cmd+=(--env FACTORY_MODEL)
+  # Grok's two optional host settings, same checks and exit 9 messages as
+  # station_container_command in scripts/container-env.sh (#682): the binary
+  # for an image that has none, and the login file for a subscription login,
+  # only when there is no XAI_API_KEY.
+  if [[ "$backend" != claude && "$backend" != opencode ]]; then
+    local grok_bin grok_auth
+    if [[ -n ${FACTORY_GROK_BIN:-} ]]; then
+      grok_bin=$(readlink -f -- "$FACTORY_GROK_BIN" 2> /dev/null || true)
+      [[ -n "$grok_bin" && -f "$grok_bin" && -x "$grok_bin" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_BIN is not an executable file"
+      container_cmd+=(--volume "$grok_bin:/usr/local/bin/grok:ro")
+    fi
+    if [[ -z ${XAI_API_KEY:-} && -n ${FACTORY_GROK_AUTH_FILE:-} ]]; then
+      grok_auth=$FACTORY_GROK_AUTH_FILE
+      [[ "$grok_auth" == /* && -f "$grok_auth" && -r "$grok_auth" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_AUTH_FILE is not a readable file at an absolute path"
+      # Own tmpfs first, so grok can write beside the read-only login.
+      container_cmd+=(--tmpfs /factory-home/.grok --volume "$grok_auth:/factory-home/.grok/auth.json:ro")
+    fi
+  fi
   container_cmd+=("$image")
 }
 
@@ -809,8 +872,22 @@ run_opencode_builder() {
       read: {"*": "allow", ($s): "deny", ($s + "/**"): "deny"},
       bash: {"*": "allow", "git push*": "deny", "gh": "deny", "gh *": "deny", "*factory-secrets*": "deny"}
     }}')
+  # The operator's OPENCODE_CONFIG_CONTENT (#628), such as a LAN Ollama
+  # provider, is kept for its provider and model keys only: permission, agent,
+  # mode, tools, mcp and the rest are dropped, and the builder's own keys are
+  # applied on top, so it can add a model but never loosen the deny rules. Read
+  # from the environment, never argv. Not JSON, or not an object: stop, without
+  # printing the value.
+  if [[ -n ${OPENCODE_CONFIG_CONTENT:-} ]]; then
+    perm=$(jq -nc --argjson p "$perm" '
+      env.OPENCODE_CONFIG_CONTENT | fromjson
+      | if type == "object" then . else error("not an object") end
+      | with_entries(select(.key | IN("$schema", "provider", "model", "small_model", "enabled_providers", "disabled_providers")))
+      | . + $p' 2> /dev/null) \
+      || die 2 "OPENCODE_CONFIG_CONTENT is not a JSON object; not starting opencode"
+  fi
   # shellcheck disable=SC2016  # $1.."$3" below expand in the inner bash -c, not this script
-  "${container_cmd[@]}" \
+  OPENCODE_CONFIG_CONTENT="$perm" "${container_cmd[@]}" \
     env -u GH_TOKEN -u GITHUB_TOKEN \
     -u GH_ENTERPRISE_TOKEN \
     -u GITHUB_ENTERPRISE_TOKEN \
@@ -829,8 +906,8 @@ run_opencode_builder() {
     -u GIT_ASKPASS -u SSH_AUTH_SOCK \
     env -u GH_TOKEN -u GITHUB_TOKEN \
     GH_CONFIG_DIR="$gh_config_dir" GIT_TERMINAL_PROMPT=0 \
-    OPENCODE_CONFIG_CONTENT="$perm" \
-    bash -c 'cd "$1" && exec "$2" run --format json --file "$3" \
+    bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
+      cd "$1" && exec "$2" run --format json "${m[@]}" --file "$3" \
       "Carry out the attached rules and work order. Do not push or call gh."' \
       _ "$dir" "$opencode_bin" "$prompt" \
     > "$dir.opencode-raw.json" || rc=$?
@@ -1048,7 +1125,8 @@ main() {
         -u GIT_ASKPASS -u SSH_AUTH_SOCK \
         env -u GH_TOKEN -u GITHUB_TOKEN \
         GH_CONFIG_DIR="$gh_config_dir" GIT_TERMINAL_PROMPT=0 \
-        bash -c 'cd "$1" && exec "$2" -p --output-format json --max-turns "$3" \
+        bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
+          cd "$1" && exec "$2" -p --output-format json --max-turns "$3" "${m[@]}" \
           --permission-mode bypassPermissions --setting-sources user \
           --disallowedTools "$5" "Bash(*factory-secrets*)" \
             "Bash(git push*)" "Bash(gh *)" "Bash(gh)" "WebSearch" "WebFetch" \
@@ -1097,6 +1175,7 @@ main() {
   if $push; then
     apply_factory_gh_app_token
     require_building_label
+    guard_diff_size
     git push --quiet -u origin "$branch"
     set_gate_label
     publish_pr

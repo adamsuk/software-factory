@@ -401,9 +401,12 @@ refresh_counts() {
   fi
   RUNS_WEEK=$(count_ledger "$count_from" "$TODAY_UTC")
   RUNS_TODAY=$(count_ledger "$TODAY_UTC" "$TODAY_UTC")
-  # One build per build-lane cycle. Day and week caps still come from the budget.
+  # The build lane takes .max_builds_per_cycle (default 1, non-numbers 1)
+  # instead of .max_runs_per_loop. Builds stay serial. Day and week caps still
+  # come from the budget.
   if [[ $LANE == build ]]; then
-    LOOP_CAP=1
+    LOOP_CAP=$(jq -r '.max_builds_per_cycle // 1' "$BUDGET" 2>/dev/null || echo 1)
+    [[ $LOOP_CAP =~ ^[0-9]+$ ]] || LOOP_CAP=1
   fi
 }
 
@@ -438,6 +441,117 @@ slots_left() {
   fi
 }
 
+# Per-kind model (#617). FACTORY_MODEL_<KIND> overrides FACTORY_MODEL for one
+# job kind; unset or empty falls back to FACTORY_MODEL, and with neither set no
+# model is forwarded, as before. Kinds: build (run-work-order's builder), fix,
+# conflict, review, triage, plan, foreman. Prints the model, or nothing.
+model_for_kind() {
+  local var
+  case $1 in
+    build) var=FACTORY_MODEL_BUILD ;;
+    fix) var=FACTORY_MODEL_FIX ;;
+    conflict) var=FACTORY_MODEL_CONFLICT ;;
+    review) var=FACTORY_MODEL_REVIEW ;;
+    triage) var=FACTORY_MODEL_TRIAGE ;;
+    plan) var=FACTORY_MODEL_PLAN ;;
+    foreman) var=FACTORY_MODEL_FOREMAN ;;
+    *) var="" ;;
+  esac
+  if [[ -n $var && -n ${!var:-} ]]; then
+    printf '%s' "${!var}"
+  else
+    printf '%s' "${FACTORY_MODEL:-}"
+  fi
+}
+
+# One agent run at a time across lanes (#617). Opt in with
+# FACTORY_SINGLE_AGENT_RUN=1. grok_job_available takes one shared flock on
+# state/agent-run.lock (the state volume both lanes mount), waiting at most
+# FACTORY_AGENT_LOCK_WAIT seconds (default 300). A timeout fails the check with
+# GROK_BLOCK=lock, which ends the step like a cap: the job waits for the next
+# cycle. run_grok releases the lock when its run ends; a build keeps it
+# (AGENT_LOCK_KEEP=1) through the foreman run and run-work-order. Any hold left
+# by a job that did not reach run_grok is dropped at the next check and at the
+# end of the cycle. The run's ledger row is written before the lock is released,
+# so the next holder's budget check counts it. Job processes do not inherit the
+# lock descriptor (agent_lock_unshared), and a station left running by a watcher
+# that died mid-run is stopped before the next run starts
+# (agent_lock_stop_orphans). Unset or any other value: no lock, nothing changes.
+AGENT_LOCK_FD=""
+AGENT_LOCK_KEEP=0
+agent_lock_release() {
+  if [[ -n $AGENT_LOCK_FD ]]; then
+    exec {AGENT_LOCK_FD}>&-
+    AGENT_LOCK_FD=""
+  fi
+  return 0
+}
+
+# Station containers carry this label (scripts/container-env.sh and
+# scripts/run-work-order.sh), so one left behind can be found.
+STATION_LABEL=factory.station=1
+
+# Called with the lock held, when no other agent run can be live: a labelled
+# station still running was started by a watcher that was killed or restarted
+# mid-run (its docker run client died, the container did not). Stop it, so a
+# new run never starts beside it. 1 when one is still running after the stop.
+agent_lock_stop_orphans() {
+  local rt=${FACTORY_CONTAINER_RUNTIME:-} cand ids
+  if [[ -z $rt ]]; then
+    for cand in podman docker nerdctl; do
+      if command -v "$cand" > /dev/null 2>&1; then
+        rt=$cand
+        break
+      fi
+    done
+  fi
+  [[ -n $rt ]] || return 0
+  ids=$("$rt" ps -q --filter "label=${STATION_LABEL}" 2>/dev/null) || return 0
+  [[ -n $ids ]] || return 0
+  log "agent run lock: stopping station container(s) left by an earlier watcher: ${ids//$'\n'/ }"
+  # shellcheck disable=SC2086 # one container id per word
+  "$rt" stop -t 30 $ids > /dev/null 2>&1 || true
+  ids=$("$rt" ps -q --filter "label=${STATION_LABEL}" 2>/dev/null) || ids=""
+  [[ -z $ids ]]
+}
+
+# Run a command without the lock descriptor. The watcher keeps its own copy for
+# the whole run, so the lock stays held, but a background process the job
+# starts (a setup_command service, say) cannot keep it after the job ends.
+agent_lock_unshared() {
+  if [[ -n $AGENT_LOCK_FD ]]; then
+    (
+      exec {AGENT_LOCK_FD}>&-
+      exec "$@"
+    )
+  else
+    "$@"
+  fi
+}
+
+agent_lock_acquire() {
+  [[ ${FACTORY_SINGLE_AGENT_RUN:-} == 1 ]] || return 0
+  local wait=${FACTORY_AGENT_LOCK_WAIT:-300}
+  [[ $wait =~ ^[0-9]+$ ]] || wait=300
+  agent_lock_release
+  mkdir -p "$STATE"
+  if ! exec {AGENT_LOCK_FD}>>"${STATE}/agent-run.lock"; then
+    AGENT_LOCK_FD=""
+    log "agent run lock: cannot open ${STATE}/agent-run.lock"
+    return 1
+  fi
+  if ! flock -w "$wait" "$AGENT_LOCK_FD"; then
+    agent_lock_release
+    return 1
+  fi
+  if ! agent_lock_stop_orphans; then
+    log "agent run lock: a station from an earlier watcher is still running"
+    agent_lock_release
+    return 1
+  fi
+  return 0
+}
+
 # need is how many ledger runs this job will record (a build uses 2).
 # LOOP_CAP (.max_runs_per_loop, default 1) is the max jobs this cycle.
 # repo and ref, when both set, refuse a second job on that same PR or issue.
@@ -447,6 +561,10 @@ grok_job_available() {
   local ref=${3:-}
   local key left
   GROK_BLOCK=""
+  AGENT_LOCK_KEEP=0
+  # A hold left by a job that never reached run_grok goes now, before any
+  # early return below, so the other lane is not kept waiting on it.
+  agent_lock_release
   refresh_counts
   if (( GROK_USED >= LOOP_CAP )); then
     log "skip grok: cycle cap ${GROK_USED}/${LOOP_CAP}"
@@ -471,6 +589,29 @@ grok_job_available() {
     log "skip grok: budget left=${left} need=${need} today=${RUNS_TODAY}/${DAY_CAP} week=${RUNS_WEEK}/${WEEK_CAP}"
     GROK_BLOCK=budget
     return 1
+  fi
+  if (( ! DRY )) && [[ ${FACTORY_SINGLE_AGENT_RUN:-} == 1 ]]; then
+    if ! agent_lock_acquire; then
+      log "defer grok: another agent run holds ${STATE}/agent-run.lock; retry next cycle"
+      GROK_BLOCK=lock
+      return 1
+    fi
+    # The wait can be long: another lane may have used the budget or someone
+    # may have paused the factory meanwhile. Recheck before admitting the run.
+    refresh_counts
+    if [[ -e $PAUSE ]]; then
+      log "skip grok: ${PAUSE} appeared while waiting for the agent run lock"
+      agent_lock_release
+      GROK_BLOCK=pause
+      return 1
+    fi
+    left=$(slots_left)
+    if (( left < need )); then
+      log "skip grok: budget left=${left} need=${need} after waiting for the agent run lock"
+      agent_lock_release
+      GROK_BLOCK=budget
+      return 1
+    fi
   fi
   return 0
 }
@@ -718,7 +859,15 @@ checks_report() {
         elif (.conclusion == null or .conclusion == "") then "pending"
         else "bad" end
       end;
-    items as $a
+    # Keep only the latest run per check (name, or context for status
+    # contexts), so a superseded failure does not count (#624).
+    def stamp: (.completedAt // .startedAt // .createdAt // "");
+    def latest:
+      [ to_entries[] | .value + {__i: .key} ]
+      | group_by(if .__typename == "StatusContext" then "s:" + (.context // "")
+                 else "c:" + (.name // "") end)
+      | map(sort_by([stamp, .__i]) | last);
+    (items | latest) as $a
     | if ($a | length) == 0 then "empty\tnone"
       else
         ($a | map(kind)) as $k
@@ -1643,7 +1792,16 @@ run_grok_gets_gh_token() {
   esac
 }
 
+# Every return path releases the agent run lock, unless a build keeps it, and
+# only after run_grok_once has written its ledger row (#617).
 run_grok() {
+  local rc=0
+  run_grok_once "$@" || rc=$?
+  (( AGENT_LOCK_KEEP )) || agent_lock_release
+  return "$rc"
+}
+
+run_grok_once() {
   local kind=$1 repo=$2 ref=$3 turns=$4 cwd=$5 prompt=$6 schema=${7:-}
   if (( turns > 40 )); then
     turns=40
@@ -1685,6 +1843,9 @@ run_grok() {
     # role is builder, the one that writes to a clone (stations/README.md,
     # "Which roles may write"); the fix prompt still forbids commit and push.
     fix) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
+    # conflict (#617): the CHANGELOG-only merge resolution edits a target-repo
+    # checkout, like fix, so the same adapter route, role and model forwarding.
+    conflict) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
   esac
   if [[ $provider != grok ]]; then
     adapter="${adapter_root}/adapters/${provider}/run.sh"
@@ -1841,12 +2002,17 @@ run_grok() {
       --ro "$adapter_root" --ro "$prompt_file" --
       bash "$adapter" --role "$role" --prompt "$prompt_file" --workdir "$cwd" --repo "$repo" --issue "$ref")
   fi
+  # Per-kind model (#617): forwarded to the station as FACTORY_MODEL. Nothing is
+  # set when neither the kind's override nor FACTORY_MODEL is.
+  local kind_model
+  kind_model=$(model_for_kind "$kind")
+  [[ -z $kind_model ]] || grok_cmd=(env "FACTORY_MODEL=${kind_model}" "${grok_cmd[@]}")
   log "grok start kind=${kind} provider=${provider} repo=${repo} ref=${ref} turns=${turns} cwd=${cwd}"
   if (( grok_gh_token )); then
     # Only the bot's installation token, only into the container (see above).
-    timeout 40m env -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
+    agent_lock_unshared timeout 40m env -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
   else
-    timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
+    agent_lock_unshared timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}" >"$out" 2>"$err" || rc=$?
   fi
   # Grok can run long enough for the installation token to expire. Refresh
   # before the caller pushes or comments.
@@ -4249,6 +4415,48 @@ ir_build_pack() {
   } > "$pack"
 }
 
+# Locate scripts/gate-issue.sh: beside the flat live copy, or in the repo tree.
+gate_issue_script() {
+  local dir candidate
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  for candidate in "${dir}/gate-issue.sh" "${dir}/../gate-issue.sh"; do
+    if [[ -f $candidate && -r $candidate ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Record a red required check before the CI fix path (#227). Writes a minimal
+# work order (repo, issue, branch, attempt) and runs gate-issue.sh on it, which
+# writes <order>.red-record ("<name> <new|seen-before> maintainer"). Returns 1
+# only when the result is blocked and every recorded red check is seen-before:
+# the same failure already had a fix, so no other fix starts. Anything else
+# (new failure, gate-issue unavailable or failing, branch not factory/<N>-*)
+# returns 0 and the fix path goes on. The 3-round cap is checked by the caller.
+# Args: repo branch attempt slug pr
+record_red_check() {
+  local repo=$1 branch=$2 attempt=$3 slug=$4 pr=$5
+  local issue script order out rec
+  [[ $branch =~ ^factory/([0-9]+)- ]] || return 0
+  issue=${BASH_REMATCH[1]}
+  script=$(gate_issue_script) || { log "red record skip ${repo}#${pr}: gate-issue.sh not found"; return 0; }
+  order="${STATE}/redorder-${slug}-${pr}.md"
+  printf '%s\n' "---" "repo: ${repo}" "issue: ${issue}" "issue_repo: ${repo}" \
+    "branch: ${branch}" "attempt: ${attempt}" "---" > "$order"
+  out=$(bash "$script" "$order" 2>>"${STATE}/gate-issue.err") || {
+    log "red record skip ${repo}#${pr}: gate-issue.sh failed"
+    return 0
+  }
+  rec="${order}.red-record"
+  log "red record ${repo}#${pr}: gate-issue ${out}"
+  if [[ $out == blocked && -s $rec ]] && ! grep -q ' new ' "$rec"; then
+    return 1
+  fi
+  return 0
+}
+
 step_fix_fallback() {
   # Grok job, 3 rounds per PR, within the day/week/loop caps.
   # Ordinary PRs: after a CodeRabbit fix request for this head, when 60
@@ -4377,6 +4585,10 @@ step_fix_fallback() {
     if (( DRY )); then
       note "DRY-RUN would grok-fix (${mode}$( (( sens )) && echo ", scoped to the PR's own files")) ${repo}#${pr} head ${GATE_SHORT} round $((rounds + 1))/3, then commit, push, and comment @coderabbitai full review"
       mark_grok_job "$repo" "$pr" 1
+      continue
+    fi
+    if [[ $mode == ci ]] && ! record_red_check "$repo" "$GATE_BRANCH" "$((rounds + 1))" "$slug" "$pr"; then
+      log "fix fallback skip ${repo}#${pr}: same failing check as a fix already tried (seen-before)"
       continue
     fi
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
@@ -4548,6 +4760,66 @@ count_open_in_flight() {
   printf '%s %s %s %s %s' "$total" "$building" "$gate" "$review" "$merge"
 }
 
+# Requeue orphaned factory:building issues (#662). A restart mid-build leaves
+# the issue labelled factory:building with nothing building it. Run once at
+# build-lane startup, so no build is running in this process. Under
+# build-claim.lock, an open factory:building issue in REPOS is orphaned when no
+# open PR in REPOS comes from a factory/<num>-* branch and no open PR body
+# closes or references it (#N in the same repo, or owner/repo#N). Anything else
+# (for example an approved fix round on an open PR) is left alone. If a list
+# fails nothing is requeued. DRY only logs.
+requeue_orphaned_building() {
+  local repo prs_all="[]" tmp issues num r hit
+  mkdir -p "$STATE"
+  {
+    if ! flock -w 180 6; then
+      log "orphan check: build claim lock failed"
+      return 0
+    fi
+    for r in "${REPOS[@]}"; do
+      tmp=$(timeout 60 gh pr list -R "$r" --state open --limit 300 \
+        --json number,headRefName,body 2>/dev/null) || {
+        log "orphan check: could not list PRs in ${r}; skipping"
+        return 0
+      }
+      prs_all=$(jq -c --arg r "$r" --argjson add "${tmp:-[]}" \
+        '. + ($add | map(. + {repo:$r}))' <<< "$prs_all" 2>/dev/null) || {
+        log "orphan check: bad PR list for ${r}; skipping"
+        return 0
+      }
+    done
+    for repo in "${REPOS[@]}"; do
+      repo_ok "$repo" || continue
+      issues=$(timeout 60 gh issue list -R "$repo" --state open --label factory:building \
+        --limit 300 --json number --jq '.[].number' 2>/dev/null) || {
+        log "orphan check: could not list issues in ${repo}; skipping"
+        continue
+      }
+      while IFS= read -r num; do
+        [[ $num =~ ^[0-9]+$ ]] || continue
+        hit=$(jq -r --arg repo "$repo" --arg n "$num" '
+          [ .[] | select(
+              (.headRefName | startswith("factory/" + $n + "-"))
+              or ((.body // "") | test("(^|[^A-Za-z0-9_/.-])" + ($repo | gsub("[.]"; "[.]")) + "#" + $n + "([^0-9]|$)"))
+              or (.repo == $repo and ((.body // "") | test("(^|[^A-Za-z0-9_/.-])#" + $n + "([^0-9]|$)")))
+          ) ] | length' <<< "$prs_all" 2>/dev/null) || continue
+        [[ $hit == 0 ]] || continue
+        log "requeue orphaned building ${repo}#${num}"
+        if (( DRY )); then
+          note "DRY-RUN would set ${repo}#${num} factory:ready and comment"
+          continue
+        fi
+        if swap_factory_label "$repo" "$num" "factory:ready"; then
+          timeout 60 gh issue comment "$num" -R "$repo" --body \
+            "The watcher restarted while this was building, and no PR or branch for it exists. Moved back to factory:ready so it can be picked up again." \
+            >/dev/null 2>&1 || log "orphan comment failed ${repo}#${num}"
+        fi
+      done <<< "$issues"
+    done
+  } 6>>"${STATE}/build-claim.lock"
+  return 0
+}
+
 claim_build_issue() {
   local repo=$1 num=$2
   local names="" name ready=0 building=0 rc=0 cap=0 inflight=0
@@ -4715,6 +4987,9 @@ step_build() {
     } > "$prompt"
     write_untrusted_block "$prompt" "$(issue_block_text "$repo" "$num" "$title" "$body" "$notes")"
     agents_note=$dest
+    # A build holds the agent run lock (when on) from the foreman run to the end
+    # of run-work-order (#617).
+    AGENT_LOCK_KEEP=1
     if run_grok foreman "$repo" "$num" 30 "$agents_note" "$prompt" \
       && [[ -f $order ]] \
       && [[ $(head -n 1 "$order") == '---' ]]; then
@@ -4732,6 +5007,8 @@ step_build() {
         || [[ ! $wo_branch =~ ^factory/[0-9]+-[A-Za-z0-9._-]+$ ]] \
         || [[ -z $wo_title || -z $wo_tests ]]; then
         log "work order rejected for ${repo}#${num} (repo=${wo_repo} issue=${wo_issue} branch=${wo_branch})"
+        AGENT_LOCK_KEEP=0
+        agent_lock_release
         swap_factory_label "$repo" "$num" "factory:blocked" || true
         needs_scott "build-order-${slug}-${num}" \
           "${repo}#${num} work order at ${order} failed validation. Target was ${target}." || true
@@ -4741,7 +5018,10 @@ step_build() {
       rc=0
       log "run-work-order --push ${order}"
       (
+        [[ -z $AGENT_LOCK_FD ]] || exec {AGENT_LOCK_FD}>&-
         cd "$dest"
+        build_model=$(model_for_kind build)
+        [[ -z $build_model ]] || export FACTORY_MODEL=$build_model
         GROK_MAX_TURNS=60 timeout 60m bash scripts/run-work-order.sh --push "$order"
       ) >"$wlog" 2>&1 || rc=$?
       wdir=$(sed -n 's/^run-work-order: .* in //p' "$wlog" | head -n 1 || true)
@@ -4751,6 +5031,9 @@ step_build() {
       fi
       ledger_append "$(date -u +%Y-%m-%dT%H:%M:%SZ)" build "$wo_repo" "$num" "1" "$cost" "exit-${rc}"
       refresh_counts
+      # Released after the ledger row, so the next holder counts this build.
+      AGENT_LOCK_KEEP=0
+      agent_lock_release
       if (( rc != 0 )); then
         log "run-work-order failed rc=${rc} for ${repo}#${num}; see ${wlog}"
         swap_factory_label "$repo" "$num" "factory:blocked" || true
@@ -4805,6 +5088,8 @@ step_build() {
       continue
     else
       log "foreman run did not produce a work order for ${repo}#${num}"
+      AGENT_LOCK_KEEP=0
+      agent_lock_release
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
         "${repo}#${num} foreman run did not write ${order}." || true
@@ -5985,6 +6270,8 @@ cycle() {
     write_status || log "status write failed"
     flush_events || log "event digest failed"
   fi
+  AGENT_LOCK_KEEP=0
+  agent_lock_release
   log "cycle mutations=${DID_MUTATE}"
   rm -rf "$CYCLE_DIR"
   CYCLE_DIR=""
@@ -6051,6 +6338,9 @@ main() {
     exit 0
   fi
   log "factory-watch start pid=$$ once=${ONCE} dry=${DRY} lane=${LANE}"
+  if [[ $LANE == build && $WATCHER_BUILDS == on ]]; then
+    requeue_orphaned_building || true
+  fi
   while true; do
     cycle || log "cycle error"
     if (( ONCE )); then
