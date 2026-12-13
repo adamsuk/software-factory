@@ -15,6 +15,8 @@
 # setup_command, else agents.setup_command from origin/$base:.github/factory.yml
 # (never the working tree), else a Python venv (declared dev/test extras) or a
 # Node install. A custom setup's exported environment carries into test_command.
+# 10: --push refused, the branch diff is over the size/M line (nothing pushed, no
+# PR opened; the issue is commented on and moved to factory:blocked).
 # Grok's commits and leftover changes become one commit on top of the start
 # revision, "<title> (#<issue>)". Commits already on the remote stay put.
 # On --push this script opens or updates the pull request and never merges.
@@ -521,6 +523,38 @@ require_building_label() {
   fi
 }
 
+# Changed lines (added + deleted) of HEAD against its merge base with
+# origin/<base>. Binary files count 0. agents/work-orders/ is bookkeeping and
+# is left out, like the protected-path check does.
+branch_diff_lines() {
+  local base=$1 mb
+  mb=$(git merge-base "origin/$base" HEAD) || die 7 "no merge base with origin/$base"
+  git diff --numstat --no-renames "$mb" HEAD -- . ':(exclude)agents/work-orders' \
+    | awk '{ if ($1 ~ /^[0-9]+$/) n += $1; if ($2 ~ /^[0-9]+$/) n += $2 } END { print n + 0 }'
+}
+
+# Size guard before --push (#655). The limit is m_lines in
+# .github/workflows/size-label.yml (200); read, never changed here. Over it, push
+# nothing, open no PR, comment and move the issue to factory:blocked, exit 10.
+SIZE_GUARD_MAX_LINES=200
+guard_diff_size() {
+  local lines target number body station_post base
+  base=$(field base)
+  [[ -n "$base" ]] || base=main
+  lines=$(branch_diff_lines "$base")
+  [[ "$lines" -gt "$SIZE_GUARD_MAX_LINES" ]] || return 0
+  target=$(field issue_repo)
+  [[ -n "$target" ]] || target=$(field repo)
+  number=$(field issue)
+  station_post=${RWO_STATION_POST:-$RWO_SCRIPT_DIR/station-post.sh}
+  body=$(mktemp)
+  printf '%s\n' "This change is too large for one work order: the branch diff is ${lines} changed lines, over the size/M line of ${SIZE_GUARD_MAX_LINES}. Nothing was pushed and no pull request was opened. Please split the issue into smaller ones." > "$body"
+  "$station_post" blocked --repo "$target" --issue "$number" --body-file "$body" \
+    || { rm -f "$body"; die 7 "could not block ${target}#${number}"; }
+  rm -f "$body"
+  die 10 "diff is ${lines} changed lines, over ${SIZE_GUARD_MAX_LINES}; not pushed, issue blocked for splitting"
+}
+
 # Open or update the pull request on --push, after set_gate_label.
 # issue_repo names the issue's repository; an empty issue_repo means repo.
 # factory:blocked returns without listing, creating, or editing a pull request.
@@ -783,6 +817,26 @@ build_container_command() {
   # FACTORY_MODEL_BUILD. By name, like the credentials; unset keeps the
   # back-end's own default.
   [[ -z ${FACTORY_MODEL:-} ]] || container_cmd+=(--env FACTORY_MODEL)
+  # Grok's two optional host settings, same checks and exit 9 messages as
+  # station_container_command in scripts/container-env.sh (#682): the binary
+  # for an image that has none, and the login file for a subscription login,
+  # only when there is no XAI_API_KEY.
+  if [[ "$backend" != claude && "$backend" != opencode ]]; then
+    local grok_bin grok_auth
+    if [[ -n ${FACTORY_GROK_BIN:-} ]]; then
+      grok_bin=$(readlink -f -- "$FACTORY_GROK_BIN" 2> /dev/null || true)
+      [[ -n "$grok_bin" && -f "$grok_bin" && -x "$grok_bin" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_BIN is not an executable file"
+      container_cmd+=(--volume "$grok_bin:/usr/local/bin/grok:ro")
+    fi
+    if [[ -z ${XAI_API_KEY:-} && -n ${FACTORY_GROK_AUTH_FILE:-} ]]; then
+      grok_auth=$FACTORY_GROK_AUTH_FILE
+      [[ "$grok_auth" == /* && -f "$grok_auth" && -r "$grok_auth" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_AUTH_FILE is not a readable file at an absolute path"
+      # Own tmpfs first, so grok can write beside the read-only login.
+      container_cmd+=(--tmpfs /factory-home/.grok --volume "$grok_auth:/factory-home/.grok/auth.json:ro")
+    fi
+  fi
   container_cmd+=("$image")
 }
 
@@ -1121,6 +1175,7 @@ main() {
   if $push; then
     apply_factory_gh_app_token
     require_building_label
+    guard_diff_size
     git push --quiet -u origin "$branch"
     set_gate_label
     publish_pr

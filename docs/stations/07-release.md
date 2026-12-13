@@ -24,6 +24,33 @@ Labels record state only; they never grant approval.
    [station 08 Observe](https://github.com/adamsuk/software-factory/issues/50).
    Station 08 owns observing the result and the final `factory:done`.
 
+## Progressive release
+
+Deploy and release are two steps. A **deploy** puts new code in production;
+a **release** is when users start to get it. Keep them apart so a bad change
+reaches few people and can be undone fast.
+
+1. **Start small.** Deploy the new version to a small share of traffic (for
+   example 10%) while the stable version keeps the rest.
+2. **Widen on a named signal.** Name the signal before the deploy (for
+   example error rate or a health check on the live endpoint). Only widen
+   (say 10% to 50% to 100%) when that signal stays healthy for the agreed
+   time. "It looks fine" is not a signal.
+3. **Roll back automatically.** Name a guardrail for the same signal. If it
+   breaks, the pipeline redeploys the stable version at 100% without waiting
+   for a person, fails the run so the failure is visible, and skips the
+   promote step.
+
+Worked example: the 2026-11-12 `activity-feed` canary drill, recorded in the
+practise log of the
+[rollback runbook](../runbooks/rollback-pages-and-workers.md). With a forced
+guardrail failure, the canary took 10% of traffic, the guardrail failed, the
+rollback redeployed the stable version at 100%, and Promote was skipped.
+
+software-factory itself has no production deploy, so this section describes
+the procedure for target repos that do. It adds no canary or flag workflow
+here. The production approval step (step 2 of the procedure) is unchanged.
+
 ## Failure
 
 If the approval is refused or times out, or the deploy fails, move the issue
