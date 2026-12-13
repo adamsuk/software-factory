@@ -1771,4 +1771,51 @@ PATH=$OLD_PATH
 hash -r
 printf '%s\n' "ok: $tname"
 
+export FACTORY_CRITERIA_RESOLVE=0
+tname="wrapped item is judged on its full text"
+reset_gh
+printf '%s\n' 'Problem: the gate rejects a clear done-check because of how it is wrapped.' \
+  'Target repo: adamsuk/software-factory' 'Size: M' '' \
+  '- [ ] Wrapped across' '  two lines and then names' '  `scripts/test-triage-ask.sh` which passes' > "$ROOT/wrapped.txt"
+write_issue "Wrap" "$ROOT/wrapped.txt" "$EMPTY"
+run adamsuk/software-factory 310
+[[ "$status" -eq 0 ]] || fail "wrapped item was withheld, got $status"
+printf '%s\n' 'Problem: the gate rejects a clear done-check because of how it is wrapped.' \
+  'Target repo: adamsuk/software-factory' 'Size: M' '' \
+  '- [ ] Wrapped across' '  two lines only' > "$ROOT/wrapped-bad.txt"
+write_issue "Wrap" "$ROOT/wrapped-bad.txt" "$EMPTY"
+run adamsuk/software-factory 310
+[[ "$status" -eq 2 ]] || fail "vague wrapped item was allowed, got $status"
+printf '%s\n' "ok: $tname"
+
+tname="short items with a code span and a verb or negation are checkable"
+reset_gh
+printf '%s\n' 'Problem: the gate rejects a clear done-check because it is short.' \
+  'Target repo: adamsuk/software-factory' 'Size: M' '' \
+  '- [ ] The attest step does not set `continue-on-error`' \
+  '- [ ] `npm run build:pages` succeeds.' > "$ROOT/short.txt"
+write_issue "Short" "$ROOT/short.txt" "$EMPTY"
+run adamsuk/software-factory 310
+[[ "$status" -eq 0 ]] || fail "short items were withheld, got $status"
+printf '%s\n' "ok: $tname"
+
+tname="approver Done-checks: accepted clears the done-check questions"
+reset_gh
+printf '%s\n' 'Problem: the gate rejects a clear done-check because it is judged vague.' \
+  'Target repo: adamsuk/software-factory' 'Size: M' '' '- [ ] it is better' > "$ROOT/vague.txt"
+write_issue "Vague" "$ROOT/vague.txt" "$EMPTY"
+run adamsuk/software-factory 310
+[[ "$status" -eq 2 ]] || fail "vague item was allowed, got $status"
+printf '%s\n' 'Done-checks: accepted' > "$ROOT/accepted.txt"
+comments_from "$ROOT/accepted.json" "$ROOT/accepted.txt"
+write_issue "Vague" "$ROOT/vague.txt" "$ROOT/accepted.json"
+run adamsuk/software-factory 310
+[[ "$status" -eq 0 ]] || fail "approver acceptance did not clear, got $status"
+comments_from "$ROOT/accepted-other.json" --author someone-else "$ROOT/accepted.txt"
+write_issue "Vague" "$ROOT/vague.txt" "$ROOT/accepted-other.json"
+run adamsuk/software-factory 310
+[[ "$status" -eq 2 ]] || fail "non-approver acceptance counted, got $status"
+printf '%s\n' "ok: $tname"
+
+unset FACTORY_CRITERIA_RESOLVE
 printf '%s\n' "ok: triage-ask"

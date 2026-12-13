@@ -116,6 +116,16 @@ bash "$script" "$ROOT/nope.txt" "$TREE" > "$OUT" 2> "$ROOT/err" || got=$?
 [[ "$got" -eq 2 ]] || fail "missing file: expected exit 2, got $got"
 printf '%s\n' "ok: $tname"
 
+tname="glob and directory resolve; a glob matching nothing does not"
+mkdir -p "$TREE/scripts/watcher"
+: > "$TREE/scripts/test-one.sh"
+: > "$TREE/scripts/watcher/w.sh"
+run 0 '- [ ] every `scripts/test-*.sh` suite passes' '- [ ] `scripts/watcher` is untouched'
+run 1 '- [ ] `scripts/nothing-*.sh` passes'
+[[ "$(cat "$OUT")" == "scripts/nothing-*.sh" ]] || fail "expected the unmatched glob"
+run 1 '- [ ] `scripts/nodir` is untouched'
+printf '%s\n' "ok: $tname"
+
 # --repo reads the target's default branch through gh.
 cat > "$ROOT/bin/gh" << 'FAKE'
 #!/usr/bin/env bash

@@ -114,6 +114,9 @@ SIZE_RE = re.compile(r"^[ \t]*Size:[ \t]*([SML])[ \t]*(?:\.[ \t]*)?$")
 BARE_SIZE_RE = re.compile(r"^[ \t]*([SML])[ \t]*(?:\.[ \t]*)?$")
 TASK_RE = re.compile(r"^[ \t]*(?:[-*]|\d+\.)[ \t]+\[[ xX]\][ \t]*(.*)$")
 HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]")
+BULLET_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]")
+# An approver line that accepts the done-checks as they are (#643).
+ACCEPT_RE = re.compile(r"^[ \t]*Done-checks:[ \t]*accepted[ \t]*\.?[ \t]*$", re.I)
 PLACEHOLDER_RE = re.compile(
     r"^(?:tbd|todo|n/?a|\?+|\.+|fix(?: it)?|wip|acceptance criteria|done-?checks?|tbc|xxx|it works)\.?$",
     re.I,
@@ -127,9 +130,12 @@ WORD_RE = re.compile(r"\b(?:test|tests|diff|command)\b", re.I)
 PATH_RE = re.compile(r"/|\b[\w.-]+\.(?:sh|py|ts|tsx|js|mjs|md|yml|yaml|json|go|rs)\b")
 OBSERVABLE_RE = re.compile(
     r"\b(?:pass(?:es|ed)?|fail(?:s|ed)?|returns?|exits?|contains?|documents?|"
-    r"prints?|shows?|includes?|matches|records?|lists?|equals?|remains?)\b",
+    r"prints?|shows?|includes?|matches|records?|lists?|equals?|remains?|"
+    r"succe(?:eds|ed)|builds?|runs?|exists?|sets?|uses?|adds?|has|have)\b",
     re.I,
 )
+NEGATION_RE = re.compile(r"\b(?:not|never|no|without|neither|nor)\b|n't\b", re.I)
+CHANGELOG_RE = re.compile(r"\bchangelog\b", re.I)
 
 
 def norm(text):
@@ -225,6 +231,13 @@ def checkable(text):
     has_path = PATH_RE.search(collapsed) is not None
     has_word = WORD_RE.search(collapsed) is not None
     has_outcome = OBSERVABLE_RE.search(collapsed) is not None
+    # A short item still counts with a code span (it names the thing) and an
+    # observable verb or a negation (it says what to look for).
+    has_span = any(len(s.strip()) >= 3 for s in spans)
+    if has_span and (has_outcome or NEGATION_RE.search(collapsed)):
+        return True
+    if CHANGELOG_RE.search(collapsed) and re.search(r"\b(?:entry|dated)\b", collapsed, re.I):
+        return True
     if span_ok and (has_word or has_path or has_outcome):
         return True
     if len(collapsed) >= 12 and (has_path or has_word):
@@ -287,14 +300,35 @@ def questions_for(owner, answers=()):
     sizes = []
     tasks = []
     prose = []
+    accepted = any(
+        ACCEPT_RE.match(line) for text in answers for line in text.split("\n")
+    )
+    in_task = False
     for line in owner.split("\n"):
         if MARKER in line:
+            in_task = False
             continue
         task = TASK_RE.match(line)
         if task:
             tasks.append(task.group(1))
+            in_task = True
             continue
         line_repos, line_sizes = line_facts(line)
+        # A wrapped item: the lines after a checkbox, up to a blank line, a
+        # heading, another bullet or a Target repo / Size line, are part of it.
+        if (
+            in_task
+            and line.strip()
+            and not HEADING_RE.match(line)
+            and not BULLET_RE.match(line)
+            and not line_repos
+            and not line_sizes
+        ):
+            tasks[-1] = tasks[-1] + " " + line.strip()
+            continue
+        in_task = False
+        if ACCEPT_RE.match(line):
+            continue
         repos.extend(line_repos)
         sizes.extend(line_sizes)
         if line_repos or line_sizes or HEADING_RE.match(line):
@@ -320,7 +354,9 @@ def questions_for(owner, answers=()):
         # One work order is one small change. A size L issue goes back to its
         # owner to split; it is never ready as it stands.
         missing.append("split")
-    if not tasks:
+    if accepted:
+        pass
+    elif not tasks:
         missing.append("ac-missing")
     elif not all(checkable(item) for item in tasks):
         missing.append("ac-vague")

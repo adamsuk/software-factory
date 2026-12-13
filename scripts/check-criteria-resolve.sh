@@ -119,11 +119,30 @@ for wf in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
 done
 shopt -u nullglob
 
-# 0 when rel is a regular file under root. Empty, "." and ".." segments are
+# 0 when rel is an existing file or directory under root (see path_exists_under_root). Empty, "." and ".." segments are
 # rejected, and so is any symlink among the components (a link inside root
 # that points inside root does not resolve either), so a link cannot fake a
 # hit. The resolved real path must also stay inside the real root.
-regular_file_under_root() {
+# A glob (* or ?) resolves when it matches at least one entry under root.
+# The pattern is expanded with the shell's own globbing, relative to root;
+# a match that is a symlink or leaves root does not count.
+glob_matches_under_root() {
+  local pat=$1 hit
+  [[ "$pat" != *..* && "$pat" != /* ]] || return 1
+  local -a hits=()
+  shopt -s nullglob
+  # shellcheck disable=SC2206  # the unquoted expansion is the glob
+  hits=("$root"/$pat)
+  shopt -u nullglob
+  for hit in "${hits[@]}"; do
+    [[ -L "$hit" ]] && continue
+    [[ "$(readlink -f -- "$hit")" == "$(readlink -f -- "$root")"/* ]] && return 0
+  done
+  return 1
+}
+
+# Existing file, or non-empty directory, under root (same symlink rules as above).
+path_exists_under_root() {
   local rel=$1 part cur=$root real realroot
   local -a parts=()
   [[ "$rel" != */ && "$rel" != *//* ]] || return 1
@@ -134,7 +153,12 @@ regular_file_under_root() {
     cur=$cur/$part
     [[ ! -L "$cur" ]] || return 1
   done
-  [[ -f "$cur" ]] || return 1
+  # A directory counts when it holds something (git has no empty directories).
+  if [[ -d "$cur" ]]; then
+    [[ -n "$(ls -A -- "$cur")" ]] || return 1
+  else
+    [[ -f "$cur" ]] || return 1
+  fi
   real=$(readlink -f -- "$cur") || return 1
   realroot=$(readlink -f -- "$root") || return 1
   [[ "$real" == "$realroot"/* ]]
@@ -150,7 +174,7 @@ job_exists() {
 }
 
 # A path: scripts/... or .github/workflows/..., not glued to an identifier.
-path_re='(^|[^A-Za-z0-9_./-])((scripts|\.github/workflows)/[A-Za-z0-9_./]([A-Za-z0-9._/-]*[A-Za-z0-9_])?)'
+path_re='(^|[^A-Za-z0-9_./-])((scripts|\.github/workflows)/[A-Za-z0-9_./*?]([A-Za-z0-9._/*?-]*[A-Za-z0-9_*?])?)'
 # A job: `name` job  or  job `name`.
 job_a_re='`([A-Za-z_][A-Za-z0-9_. /-]*)`[[:space:]]+job([^A-Za-z0-9_]|$)'
 job_b_re='(^|[^A-Za-z0-9_])job[[:space:]]+`([A-Za-z_][A-Za-z0-9_. /-]*)`'
@@ -182,7 +206,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$text" =~ $new_re ]]; then
       continue
     fi
-    regular_file_under_root "$path" || add_missing "$path"
+    if [[ "$path" == *[*?]* ]]; then
+      glob_matches_under_root "$path" || add_missing "$path"
+    else
+      path_exists_under_root "$path" || add_missing "$path"
+    fi
   done
   text=$line
   while [[ "$text" =~ $job_a_re ]]; do
