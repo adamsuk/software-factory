@@ -1143,7 +1143,14 @@ main() {
   rm -rf "$gh_config_dir"
   restore_traps "$prev_llm_traps"
   stop=$(jq -r '.stopReason // "none"' "$dir.grok.json" 2> /dev/null || echo none)
-  [[ $status -eq 0 && "$stop" == "end_turn" ]] || die 3 "$llm_backend exit $status, stopReason $stop; see $dir.grok.json"
+  if [[ $status -ne 0 || "$stop" != "end_turn" ]]; then
+    # Echo the provider's usage-limit message (with its reset time) into this
+    # script's output, so the watcher can pause instead of blocking (#690).
+    limit_line=$(jq -r '.result // .error // empty' "$dir.grok.json" "$dir.claude-raw.json" 2> /dev/null \
+      | grep -i -m1 "hit your.*limit" || true)
+    [[ -z $limit_line ]] || echo "run-work-order: usage limit: ${limit_line:0:300}" >&2
+    die 3 "$llm_backend exit $status, stopReason $stop; see $dir.grok.json"
+  fi
 
   finish_commit
   setup_head=$(git rev-parse HEAD)
