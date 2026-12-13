@@ -111,6 +111,14 @@ for host in 'api\.anthropic\.com' 'api\.github\.com' 'github\.com'; do
 done
 pass
 
+tname="npm registry is allowed, and the station image turns off npm install scripts after Claude Code is installed"
+grep -F -q -x '^registry\.npmjs\.org$' "$proxy_dir/allowlist.txt" || fail "registry.npmjs.org is missing from the allow-list"
+ignore_line=$(grep -n -x 'ENV npm_config_ignore_scripts=true' "$station_cf" | head -n 1 | cut -d: -f1)
+[[ -n $ignore_line ]] || fail "the station image does not set npm_config_ignore_scripts=true"
+claude_line=$(grep -n 'npm install -g "@anthropic-ai/claude-code' "$station_cf" | head -n 1 | cut -d: -f1)
+[[ -n $claude_line && $ignore_line -gt $claude_line ]] || fail "npm_config_ignore_scripts is set before Claude Code is installed"
+pass
+
 tname="the proxy's systemd unit runs the image this script builds, on both networks"
 unit="$proxy_dir/factory-egress-proxy.container"
 [[ -f "$unit" ]] || fail "no Quadlet unit for the proxy"

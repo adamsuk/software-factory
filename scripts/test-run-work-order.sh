@@ -1792,6 +1792,55 @@ push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | c
 [[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
   || fail "require_building_label is not before git push (guard=$guard_line push=$push_line)"
 
+# --- size guard before --push (#655) ----------------------------------------
+# A fake station-post.sh records its arguments. The guard measures the branch
+# diff against the merge base with origin/main and compares it with 200 lines.
+size_case() {
+  local lines=$1 want=$2 d=$ROOT/size-$1
+  new_repo "$d"
+  cd "$d"
+  git commit -q --allow-empty -m base
+  git update-ref refs/remotes/origin/main HEAD
+  seq 1 "$lines" > big.txt
+  mkdir -p agents/work-orders
+  seq 1 500 > agents/work-orders/x.md
+  git add big.txt agents
+  git commit -q -m change
+  order=$d.order.md
+  printf '%s\n' '---' 'repo: acme/gh-factory' 'issue_repo: acme/software-factory' \
+    'issue: 78' 'base: main' '---' > "$order"
+  SP_LOG=$d.sp.log
+  : > "$SP_LOG"
+  cat > "$d.sp.sh" << 'EOF'
+#!/usr/bin/env bash
+{ printf '%s\n' "$@"; printf 'body: %s\n' "$(cat "${@: -1}")"; } >> "${SP_LOG:?}"
+EOF
+  chmod +x "$d.sp.sh"
+  RWO_STATION_POST=$d.sp.sh
+  export SP_LOG RWO_STATION_POST
+  run_fail "$want" guard_diff_size
+  unset RWO_STATION_POST
+}
+tname="size-guard-under"
+size_case 100 0
+[[ ! -s "$SP_LOG" ]] || fail "blocked a diff under the threshold: $(cat "$SP_LOG")"
+tname="size-guard-at-line"
+size_case 200 0
+[[ ! -s "$SP_LOG" ]] || fail "blocked a diff at the threshold: $(cat "$SP_LOG")"
+tname="size-guard-over"
+size_case 201 10
+[[ "$captured" == *"201 changed lines"* ]] || fail "missing size: $captured"
+grep -Fxq blocked "$SP_LOG" || fail "station-post blocked not called"
+grep -Fxq acme/software-factory "$SP_LOG" || fail "wrong issue repo"
+grep -Fxq 78 "$SP_LOG" || fail "wrong issue"
+grep -Fq "too large for one work order" "$SP_LOG" || fail "missing comment text"
+tname="size-guard-placement"
+main_src=$(declare -f main)
+guard_line=$(printf '%s\n' "$main_src" | grep -n '^[[:space:]]*guard_diff_size;*$' | head -1 | cut -d: -f1)
+push_line=$(printf '%s\n' "$main_src" | grep -n 'git push --quiet' | head -1 | cut -d: -f1)
+[[ -n "$guard_line" && -n "$push_line" && "$guard_line" -lt "$push_line" ]] \
+  || fail "guard_diff_size is not before git push (guard=$guard_line push=$push_line)"
+
 # --- identity is checked in the clone the commit happens in (#581) -----------
 # No global identity, a caller directory with a local one: the old up-front
 # check passed here and the commit failed after the whole build.
@@ -1893,6 +1942,40 @@ tname="main-uses-test-path-hits"
 # shellcheck disable=SC2016 # matching the source text, not expanding
 [[ "$(declare -f main)" == *'drop_appended_tests "$start"'* ]] \
   || fail "main does not call drop_appended_tests"
+
+tname="grok-container-bin-and-auth-file"
+gk=$(mktemp -d)
+printf '#!/bin/sh\n' > "$gk/grok"
+chmod +x "$gk/grok"
+printf '{}\n' > "$gk/auth.json"
+: > "$gk/notexec"
+gk_run() ( # env assignments as args; prints the command
+  export FACTORY_CONTAINER_RUNTIME=true FACTORY_CONTAINER_IMAGE=img FACTORY_CONTAINER_NETWORK=none
+  unset XAI_API_KEY FACTORY_GROK_BIN FACTORY_GROK_AUTH_FILE FACTORY_CONTAINER_PROXY
+  for kv in "$@"; do export "${kv?}"; done
+  build_container_command "$gk" "$gk/order.md" grok
+  # shellcheck disable=SC2031  # set by build_container_command in this subshell
+  printf '%s\n' "${container_cmd[@]}"
+)
+out=$(gk_run X=1 FACTORY_GROK_BIN="$gk/grok") || fail "grok bin: build failed"
+grep -qxF -- "$(readlink -f "$gk/grok"):/usr/local/bin/grok:ro" <<< "$out" || fail "grok binary not mounted read-only"
+! grep -q '/factory-home/.grok' <<< "$out" || fail "auth mounted without FACTORY_GROK_AUTH_FILE"
+out=$(gk_run X=1 FACTORY_GROK_AUTH_FILE="$gk/auth.json") || fail "grok auth: build failed"
+grep -qxF -- "$gk/auth.json:/factory-home/.grok/auth.json:ro" <<< "$out" || fail "auth file not mounted read-only"
+grep -qxF -- "/factory-home/.grok" <<< "$out" || fail "no tmpfs over ~/.grok"
+out=$(gk_run XAI_API_KEY=k FACTORY_GROK_AUTH_FILE="$gk/auth.json") || fail "grok key: build failed"
+! grep -q '/factory-home/.grok' <<< "$out" || fail "auth mounted although XAI_API_KEY is set"
+out=$(gk_run X=1) || fail "plain build failed"
+! grep -qE 'usr/local/bin/grok|factory-home/.grok' <<< "$out" || fail "mounts added with neither variable set"
+rc=0
+err=$(gk_run FACTORY_GROK_BIN="$gk/notexec" 2>&1) || rc=$?
+assert_eq "$rc" "9"
+grep -q 'FACTORY_GROK_BIN is not an executable file' <<< "$err" || fail "no bin message: $err"
+rc=0
+err=$(gk_run FACTORY_GROK_AUTH_FILE="relative.json" 2>&1) || rc=$?
+assert_eq "$rc" "9"
+grep -q 'FACTORY_GROK_AUTH_FILE is not a readable file' <<< "$err" || fail "no auth message: $err"
+rm -rf "$gk"
 
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
