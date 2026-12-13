@@ -1,13 +1,99 @@
 # Changelog
 
+## 2026-12-13 (grok builder container honours the grok settings)
+
+### Fixed
+
+- `build_container_command` in `scripts/run-work-order.sh` now mounts `FACTORY_GROK_BIN` read-only at `/usr/local/bin/grok` and, with no `XAI_API_KEY`, `FACTORY_GROK_AUTH_FILE` read-only into a tmpfs `/factory-home/.grok`, with the same checks and exit 9 messages as `scripts/container-env.sh`. Builds with a subscription login no longer exit 127. Nothing changes when neither is set. New cases in `scripts/test-run-work-order.sh`; existing tests: none changed (#682).
+
+## 2026-12-11 (progressive release in station 07)
+
+### Added
+
+- `docs/stations/07-release.md` now has a progressive-release section: separate deploy from release, start with a small share of traffic, widen on a named signal, and roll back automatically when a guardrail breaks. It links the 2026-11-12 `activity-feed` canary drill and says software-factory has no production deploy. Docs only (#650).
+
+## 2026-12-11 (station containers can install npm packages)
+
+### Changed
+
+- The egress proxy now allows `registry.npmjs.org`, so a builder can run `npm ci` for a Node repo's tests (line and viva builds stalled on refused CONNECTs). The station image sets `npm_config_ignore_scripts=true`, so no dependency install script runs beside the GitHub and model credentials. Runbook table updated. New case in `scripts/test-build-station-image.sh` checks both; existing tests: none changed.
+
 All notable changes to this repo are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## 2026-12-11 (builder refuses to push a diff over the size/M line)
+
+### Added
+
+- `scripts/run-work-order.sh --push` measures its branch diff against the merge base with `origin/<base>` (added plus deleted lines, `agents/work-orders/` left out). Over 200 lines (`m_lines` in `size-label.yml`, read not changed) it pushes nothing and opens no pull request: it comments that the change is too large for one work order, moves the issue to `factory:blocked` through `scripts/station-post.sh blocked`, and exits 10. `scripts/test-run-work-order.sh` covers a diff under the line (pushed) and one over it (not pushed, issue blocked) (#655).
+
+## 2026-12-11 (test-watcher-tree.sh is locale independent)
+
+### Fixed
+
+- `scripts/test-watcher-tree.sh` sorts the `scripts/watcher` file list with `LC_ALL=C sort`, so the exact-tree check passes outside the C locale (`README.md` no longer sorts after `push-protected.sh`). The expected list and the assertion are unchanged. No other `scripts/test-*.sh` compares `sort` output with a fixed list (#574).
+
+## 2026-12-11 (watcher requeues orphaned factory:building issues)
+
+### Fixed
+
+- At build-lane startup the watcher (`requeue_orphaned_building` in `scripts/watcher/watch.sh`, which `watch.new.sh` runs) now moves an open `factory:building` issue back to `factory:ready` when no open PR comes from a `factory/<num>-*` branch and no open PR body closes or references it. It logs `requeue orphaned building <repo>#<num>` and posts one short comment. It runs under `state/build-claim.lock`; dry-run only logs. An issue with an open PR (for example an approved fix round) is left alone. This frees `max_issues_in_flight` after a restart mid-build. New `scripts/test-watcher-orphan-building.sh` (not yet in the `factory.yml` test command, a protected path) (#662).
+
+## 2026-12-10 (station image installs ripgrep)
+
+### Fixed
+
+- `containers/station/Containerfile` now installs `ripgrep`, so opencode's `grep` and `glob` tools work inside a station. New offline `scripts/test-station-image-packages.sh` fails if it is dropped (#632).
+
+## 2026-12-10 (watcher records a red check before it starts a fix)
+
+### Added
+
+- The live watcher now runs `scripts/gate-issue.sh` before the CI fix path (`record_red_check` in `scripts/watcher/watch.sh`), so `<work-order>.red-record` gets one `<name> <new|seen-before> maintainer` line per red required check. A `new` failure still goes to the fix path while rounds remain; a `seen-before` failure (gate-issue reports `blocked` and no check is new) starts no second fix. If `gate-issue.sh` is missing or fails, or the branch is not `factory/<N>-*`, the fix path goes on as before. The 3-round cap is unchanged. New `scripts/test-watcher-red-record.sh` with fake gh output; no existing test changed (#227).
+
+## 2026-12-09 (opencode builds use the operator's provider config)
+
+### Fixed
+
+- An opencode build now sees the operator's `OPENCODE_CONFIG_CONTENT`, so a build can run on a keyless LAN Ollama. `run_opencode_builder` in `scripts/run-work-order.sh` keeps only that config's provider and model keys (`$schema`, `provider`, `model`, `small_model`, `enabled_providers`, `disabled_providers`) and applies the builder's `permission` and `autoupdate` on top, so the deny rules cannot be loosened. Anything that is not a JSON object stops the build before opencode starts, without printing it. The merged config reaches the builder container by name (`--env OPENCODE_CONFIG_CONTENT`), never on argv. New cases in `scripts/test-run-work-order.sh` and `scripts/test-run-work-order-container.sh`; none changed (#628).
+
+## 2026-12-09 (station 07 release procedure)
+
+### Added
+
+- `docs/stations/07-release.md`: the station 07 release procedure. Input `factory:release`, Scott approves production, the approval comment records approver, environment name and deployment id, a successful deploy hands a `factory:done` candidate to 08 Observe, and a failed approval or deploy sets `factory:blocked` with a comment naming why and who must act. Links the rollback runbook. Docs only (#607).
+
+## 2026-12-09 (station 05 review page)
+
+### Added
+
+- `docs/stations/05-review.md`: station 05 Review's owner, input, output, labels, depth rule, open-PR cap, success metrics (with the script for each) and definition of done, linking to the briefs and scripts (#605).
 
 ## 2026-12-09 (watcher counts only the latest run per check)
 
 ### Fixed
 
 - The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
+
+## 2026-12-08 (model per job kind, one agent run at a time)
+
+### Added
+
+- Optional `FACTORY_MODEL_BUILD`, `_FIX`, `_CONFLICT`, `_REVIEW`, `_TRIAGE`, `_PLAN` and `_FOREMAN` overrides. The watcher resolves one model per run, falling back to `FACTORY_MODEL`, and forwards it to the station as `FACTORY_MODEL`. Builds export it to `run-work-order.sh`, which forwards it into the builder container and passes it as `--model` to the opencode and Claude Code builders. CHANGELOG-only conflict resolution now runs the `FACTORY_PROVIDER` adapter as builder, like fix, so `FACTORY_MODEL_CONFLICT` applies. The adapters do not change.
+- Opt-in `FACTORY_SINGLE_AGENT_RUN=1`: both lanes share one `flock` on `state/agent-run.lock`, held for every agent run including run-work-order builds. A wait longer than `FACTORY_AGENT_LOCK_WAIT` seconds (default 300) defers the job to the next cycle instead of failing it. The ledger row is written before the lock is released, agent processes do not inherit the lock, and station containers are labelled `factory.station=1` so one left running by a watcher that died mid-run is stopped before the next run.
+- Both pass through `containers/watcher/compose.yaml` to both lanes and are documented there, in `.env.example` and in `scripts/watcher/README.md`. With neither set nothing changes. New `scripts/test-watch-model-per-kind.sh`; `scripts/test-watcher-compose.sh` gains assertions for the new variables, none changed (#617).
+
+## 2026-12-08 (opencode on a local Ollama)
+
+### Added
+
+- The station image installs a pinned opencode CLI (`OPENCODE_VERSION` in `scripts/build-station-image.sh`); the station tag is now `localhost/factory-station:claude-2.1.322-opencode-1.19.6-gh-2.103.3`. **Hosts must rebuild and export the new tag as `FACTORY_CONTAINER_IMAGE`.** For `FACTORY_PROVIDER=opencode`, `scripts/container-env.sh` forwards `OPENCODE_CONFIG_CONTENT` and `FACTORY_MODEL` by name, and a set `OPENCODE_CONFIG_CONTENT` stands in for an API key, in `scripts/watcher-preflight.sh` too. `containers/watcher/dind-setup.sh` appends the space-separated EREs in `FACTORY_EGRESS_ALLOW_EXTRA` to the proxy allowlist as written, with no glob expansion (unset changes nothing); compose passes it to `dind-setup` from `containers/watcher/.env`. See "Local models (Ollama)" in `adapters/README.md`. Existing test changed only for the new tag shape in `scripts/test-watcher-compose.sh` (#596).
+
+## 2026-12-08 (build lane builds per cycle)
+
+### Added
+
+- Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
 
 ## 2026-12-08 (fix call site on the provider seam)
 

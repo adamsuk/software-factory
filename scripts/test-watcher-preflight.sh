@@ -154,6 +154,16 @@ expect_ok "$tname" \
   FACTORY_CONTAINER_IMAGE="$image" \
   FACTORY_WATCH_ROOT="$work/watch"
 
+# A keyless local provider: the inline config stands in for a key (#596).
+tname=prepared-opencode-config-only
+expect_ok "$tname" \
+  GH_AUTH_RC=0 \
+  FACTORY_PROVIDER=opencode \
+  FACTORY_WATCHER_BUILDS=off \
+  OPENCODE_CONFIG_CONTENT='{"provider":{}}' \
+  FACTORY_CONTAINER_IMAGE="$image" \
+  FACTORY_WATCH_ROOT="$work/watch"
+
 tname=prepared-claudecode-builds-off
 expect_ok "$tname" \
   GH_AUTH_RC=0 \
@@ -327,6 +337,7 @@ expect_missing "$tname" OPENCODE_API_KEY \
 printf '%s\n' "$pf_out" | grep -F -q -- OPENROUTER_API_KEY || fail "unprepared run omitted OPENROUTER_API_KEY"
 printf '%s\n' "$pf_out" | grep -F -q -- OPENAI_API_KEY || fail "unprepared run omitted OPENAI_API_KEY"
 printf '%s\n' "$pf_out" | grep -F -q -- ANTHROPIC_API_KEY || fail "unprepared run omitted ANTHROPIC_API_KEY"
+printf '%s\n' "$pf_out" | grep -F -q -- OPENCODE_CONFIG_CONTENT || fail "unprepared run omitted OPENCODE_CONFIG_CONTENT"
 
 tname=unprepared-state-not-dir
 mkdir -p "$work/file-root"
