@@ -859,6 +859,26 @@ build_container_command() {
   # FACTORY_MODEL_BUILD. By name, like the credentials; unset keeps the
   # back-end's own default.
   [[ -z ${FACTORY_MODEL:-} ]] || container_cmd+=(--env FACTORY_MODEL)
+  # Grok's two optional host settings, same checks and exit 9 messages as
+  # station_container_command in scripts/container-env.sh (#682): the binary
+  # for an image that has none, and the login file for a subscription login,
+  # only when there is no XAI_API_KEY.
+  if [[ "$backend" != claude && "$backend" != opencode ]]; then
+    local grok_bin grok_auth
+    if [[ -n ${FACTORY_GROK_BIN:-} ]]; then
+      grok_bin=$(readlink -f -- "$FACTORY_GROK_BIN" 2> /dev/null || true)
+      [[ -n "$grok_bin" && -f "$grok_bin" && -x "$grok_bin" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_BIN is not an executable file"
+      container_cmd+=(--volume "$grok_bin:/usr/local/bin/grok:ro")
+    fi
+    if [[ -z ${XAI_API_KEY:-} && -n ${FACTORY_GROK_AUTH_FILE:-} ]]; then
+      grok_auth=$FACTORY_GROK_AUTH_FILE
+      [[ "$grok_auth" == /* && -f "$grok_auth" && -r "$grok_auth" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_AUTH_FILE is not a readable file at an absolute path"
+      # Own tmpfs first, so grok can write beside the read-only login.
+      container_cmd+=(--tmpfs /factory-home/.grok --volume "$grok_auth:/factory-home/.grok/auth.json:ro")
+    fi
+  fi
   container_cmd+=("$image")
 }
 
