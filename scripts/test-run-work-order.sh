@@ -1943,6 +1943,40 @@ tname="main-uses-test-path-hits"
 [[ "$(declare -f main)" == *'drop_appended_tests "$start"'* ]] \
   || fail "main does not call drop_appended_tests"
 
+tname="grok-container-bin-and-auth-file"
+gk=$(mktemp -d)
+printf '#!/bin/sh\n' > "$gk/grok"
+chmod +x "$gk/grok"
+printf '{}\n' > "$gk/auth.json"
+: > "$gk/notexec"
+gk_run() ( # env assignments as args; prints the command
+  export FACTORY_CONTAINER_RUNTIME=true FACTORY_CONTAINER_IMAGE=img FACTORY_CONTAINER_NETWORK=none
+  unset XAI_API_KEY FACTORY_GROK_BIN FACTORY_GROK_AUTH_FILE FACTORY_CONTAINER_PROXY
+  for kv in "$@"; do export "${kv?}"; done
+  build_container_command "$gk" "$gk/order.md" grok
+  # shellcheck disable=SC2031  # set by build_container_command in this subshell
+  printf '%s\n' "${container_cmd[@]}"
+)
+out=$(gk_run X=1 FACTORY_GROK_BIN="$gk/grok") || fail "grok bin: build failed"
+grep -qxF -- "$(readlink -f "$gk/grok"):/usr/local/bin/grok:ro" <<< "$out" || fail "grok binary not mounted read-only"
+! grep -q '/factory-home/.grok' <<< "$out" || fail "auth mounted without FACTORY_GROK_AUTH_FILE"
+out=$(gk_run X=1 FACTORY_GROK_AUTH_FILE="$gk/auth.json") || fail "grok auth: build failed"
+grep -qxF -- "$gk/auth.json:/factory-home/.grok/auth.json:ro" <<< "$out" || fail "auth file not mounted read-only"
+grep -qxF -- "/factory-home/.grok" <<< "$out" || fail "no tmpfs over ~/.grok"
+out=$(gk_run XAI_API_KEY=k FACTORY_GROK_AUTH_FILE="$gk/auth.json") || fail "grok key: build failed"
+! grep -q '/factory-home/.grok' <<< "$out" || fail "auth mounted although XAI_API_KEY is set"
+out=$(gk_run X=1) || fail "plain build failed"
+! grep -qE 'usr/local/bin/grok|factory-home/.grok' <<< "$out" || fail "mounts added with neither variable set"
+rc=0
+err=$(gk_run FACTORY_GROK_BIN="$gk/notexec" 2>&1) || rc=$?
+assert_eq "$rc" "9"
+grep -q 'FACTORY_GROK_BIN is not an executable file' <<< "$err" || fail "no bin message: $err"
+rc=0
+err=$(gk_run FACTORY_GROK_AUTH_FILE="relative.json" 2>&1) || rc=$?
+assert_eq "$rc" "9"
+grep -q 'FACTORY_GROK_AUTH_FILE is not a readable file' <<< "$err" || fail "no auth message: $err"
+rm -rf "$gk"
+
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
 : "$title" "$issue" "$base" "$tests"
