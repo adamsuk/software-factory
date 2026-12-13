@@ -6,6 +6,18 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-13 (grok builder container honours the grok settings)
+
+### Fixed
+
+- `build_container_command` in `scripts/run-work-order.sh` now mounts `FACTORY_GROK_BIN` read-only at `/usr/local/bin/grok` and, with no `XAI_API_KEY`, `FACTORY_GROK_AUTH_FILE` read-only into a tmpfs `/factory-home/.grok`, with the same checks and exit 9 messages as `scripts/container-env.sh`. Builds with a subscription login no longer exit 127. Nothing changes when neither is set. New cases in `scripts/test-run-work-order.sh`; existing tests: none changed (#682).
+
+## 2026-12-11 (progressive release in station 07)
+
+### Added
+
+- `docs/stations/07-release.md` now has a progressive-release section: separate deploy from release, start with a small share of traffic, widen on a named signal, and roll back automatically when a guardrail breaks. It links the 2026-11-12 `activity-feed` canary drill and says software-factory has no production deploy. Docs only (#650).
+
 ## 2026-12-11 (station containers can install npm packages)
 
 ### Changed
