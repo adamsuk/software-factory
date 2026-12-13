@@ -6,6 +6,18 @@
 
 - `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
 
+## 2026-12-13 (grok builder container honours the grok settings)
+
+### Fixed
+
+- `build_container_command` in `scripts/run-work-order.sh` now mounts `FACTORY_GROK_BIN` read-only at `/usr/local/bin/grok` and, with no `XAI_API_KEY`, `FACTORY_GROK_AUTH_FILE` read-only into a tmpfs `/factory-home/.grok`, with the same checks and exit 9 messages as `scripts/container-env.sh`. Builds with a subscription login no longer exit 127. Nothing changes when neither is set. New cases in `scripts/test-run-work-order.sh`; existing tests: none changed (#682).
+
+## 2026-12-11 (progressive release in station 07)
+
+### Added
+
+- `docs/stations/07-release.md` now has a progressive-release section: separate deploy from release, start with a small share of traffic, widen on a named signal, and roll back automatically when a guardrail breaks. It links the 2026-11-12 `activity-feed` canary drill and says software-factory has no production deploy. Docs only (#650).
+
 ## 2026-12-11 (station containers can install npm packages)
 
 ### Changed
