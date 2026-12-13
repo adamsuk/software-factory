@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13 (protect watcher and container code)
+
+### Changed
+
+- AGENTS.md §5 and `scripts/protected-paths.sh` now protect `scripts/watcher/**`, `scripts/watcher-preflight.sh`, `scripts/build-station-image.sh` and `containers/**`, so a PR touching them goes to the maintainer. New cases in `scripts/test-protected-paths.sh`, no existing assertion changed (#585).
+
 ## 2026-12-13 (grok builder container honours the grok settings)
 
 ### Fixed
@@ -652,7 +658,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Rollback runbook for a GitHub Pages deployment and a Cloudflare Worker:
   `docs/runbooks/rollback-pages-and-workers.md` (#309).
-
 
 ## 2026-11-09 (pull request size labels)
 
