@@ -282,6 +282,28 @@ SCOPE_STATUS=""
 SCOPE_BULLET=""
 # Set by pr_is_sensitive.
 PR_SENS_WHY=""
+ALLOWLIST_HIT=""
+
+# Per-cycle gate cache (#629). merge_gate stores its GATE_* values, the gate's
+# return code and the globals it sets per "repo#pr"; the next merge_gate for
+# the same PR restores them without reading again. gate_cache_drop removes an
+# entry when this cycle mutates the PR. cycle() empties every cache below, so
+# nothing is reused across cycles.
+declare -A GATE_CACHE=()
+# pr_is_sensitive answers, keyed "repo#pr" and valid for one head, base and
+# protected-state triple.
+declare -A SENS_CACHE=()
+# Head and base SHAs from the cycle's PR list, keyed "repo#pr", used to find a
+# needs-scott marker before any per-PR read.
+declare -A PR_HEAD_HINT=()
+declare -A PR_BASE_HINT=()
+GATE_CACHE_VARS=(
+  GATE_SHA GATE_SHORT GATE_CR GATE_CR_COUNT GATE_CHECKS GATE_VERDICT GATE_MERGE
+  GATE_PROTECTED GATE_PROT_FILES GATE_DECISION GATE_REASON GATE_BRANCH GATE_TITLE
+  GATE_BODY GATE_URL GATE_COMMIT_DATE GATE_REPO GATE_PR GATE_BASE_SHA GATE_REVIEW
+  GATE_REVIEW_COMMENT GATE_CR_COMMITS GATE_IR GATE_IR_SUMMARY GATE_SENS
+  SCOPE_STATUS SCOPE_BULLET PR_SENS_WHY ALLOWLIST_HIT
+)
 
 GATE_SHA=""
 GATE_SHORT=""
@@ -1009,6 +1031,54 @@ reset_gate() {
 # protected to "?" and the decision to no. A failed read of CodeRabbit commits
 # or the independent-review comment also returns 3 when the PR would merge.
 merge_gate() {
+  local repo=$1 pr=$2 key="${1}#${2}" v rc=0
+  if [[ -n ${GATE_CACHE["$key|rc"]:-} ]] \
+    && [[ ${GATE_CACHE["$key|ir"]-} == "$(ir_result_signature "$repo" "$pr" "${GATE_CACHE["$key|GATE_SHA"]-}")" ]]; then
+    for v in "${GATE_CACHE_VARS[@]}"; do
+      printf -v "$v" '%s' "${GATE_CACHE["$key|$v"]-}"
+    done
+    return "${GATE_CACHE["$key|rc"]}"
+  fi
+  merge_gate_read "$repo" "$pr" || rc=$?
+  # A read failure is not cached: the next step may read again.
+  if (( rc != 3 )); then
+    for v in "${GATE_CACHE_VARS[@]}"; do
+      GATE_CACHE["$key|$v"]=${!v-}
+    done
+    GATE_CACHE["$key|rc"]=$rc
+    GATE_CACHE["$key|ir"]=$(ir_result_signature "$repo" "$pr" "$GATE_SHA")
+  fi
+  return "$rc"
+}
+
+# The saved independent-review verdict is the one gate input that changes
+# without a gh mutation (ir_save_result writes a file). Its signature is part
+# of a cache entry, so a verdict written after the entry was made is seen.
+ir_result_signature() {
+  local f
+  f=$(ir_result_file "$1" "$2" "$3")
+  stat -c '%y %s' "$f" 2>/dev/null || printf 'none'
+}
+
+# Forget everything cached about REPO PR: the gate, the sensitivity answer and
+# the head and base hints. Call after any push, comment, merge, close or
+# dismiss on that PR, so the next step gates it afresh.
+gate_cache_drop() {
+  local key="${1}#${2}" v
+  for v in "${GATE_CACHE_VARS[@]}" rc ir; do
+    unset 'GATE_CACHE["$key|$v"]'
+  done
+  unset 'SENS_CACHE["$key"]' 'PR_HEAD_HINT["$key"]' 'PR_BASE_HINT["$key"]'
+}
+
+gate_cache_reset() {
+  GATE_CACHE=()
+  SENS_CACHE=()
+  PR_HEAD_HINT=()
+  PR_BASE_HINT=()
+}
+
+merge_gate_read() {
   local repo=$1 pr=$2
   reset_gate
   GATE_REPO=$repo
@@ -1204,13 +1274,52 @@ run_ready_gate() {
     echo "ready-gate.sh not found"
     return 7
   fi
+  local -a gate_args=()
+  local sf
+  if [[ -z ${READY_GATE_CMD:-} || -n ${PR_STATUS_CMD:-} ]] && sf=$(repo_status_file "$repo"); then
+    gate_args=(--status-file "$sf")
+  fi
   timeout 180 "$cmd" --repo "$repo" --pr "$pr" --sha "$sha" \
-    --ir-result "$(ir_result_file "$repo" "$pr" "$sha")" 2>&1
+    --ir-result "$(ir_result_file "$repo" "$pr" "$sha")" ${gate_args[@]+"${gate_args[@]}"} 2>&1
+}
+
+# Prints the path of this cycle's pr-status.sh output for REPO, reading it
+# once per repo per cycle. The answer lives in CYCLE_DIR, not in a variable,
+# because run_ready_gate runs inside a command substitution. Returns 1 (prints
+# nothing) when the script is missing or the read failed, so ready-gate.sh
+# then reads live and decides for itself; a failed read is not retried this
+# cycle. PR_STATUS_CMD lets a test substitute the script.
+repo_status_file() {
+  local repo=$1 slug cmd="${PR_STATUS_CMD:-}" d candidate dest
+  [[ -n ${CYCLE_DIR:-} ]] || return 1
+  slug=$(repo_slug "$repo")
+  dest="${CYCLE_DIR}/pr-status-${slug}.txt"
+  if [[ -f ${dest}.ok ]]; then
+    printf '%s' "$dest"
+    return 0
+  fi
+  [[ ! -f ${dest}.failed ]] || return 1
+  if [[ -z $cmd ]]; then
+    d=$(dirname "${BASH_SOURCE[0]}")
+    for candidate in "${d}/../pr-status.sh" "${d}/pr-status.sh"; do
+      if [[ -x $candidate ]]; then
+        cmd=$candidate
+        break
+      fi
+    done
+  fi
+  if [[ -n $cmd ]] && timeout 180 "$cmd" "$repo" > "$dest" 2>/dev/null; then
+    : > "${dest}.ok"
+    printf '%s' "$dest"
+    return 0
+  fi
+  rm -f "$dest"
+  : > "${dest}.failed"
+  return 1
 }
 
 # 0 when the PR body closes an issue listed in .merge_protected_issues
 # ("owner/repo#N") in the same repo as the PR. Sets ALLOWLIST_HIT.
-ALLOWLIST_HIT=""
 pr_closes_allowlisted_issue() {
   local repo=$1 body=$2 target num key
   ALLOWLIST_HIT=""
@@ -1290,6 +1399,7 @@ dismiss_one_review() {
       -f event="DISMISS"; then
     note "dismissed review ${id} on ${repo}#${pr}"
     DID_MUTATE=1
+    gate_cache_drop "$repo" "$pr"
     return 0
   fi
   log "dismiss failed ${repo}#${pr} review ${id}"
@@ -1678,6 +1788,7 @@ comment_pr() {
     fi
     note "commented on ${repo}#${pr}: ${body}"
     DID_MUTATE=1
+    gate_cache_drop "$repo" "$pr"
     return 0
   fi
   log "comment failed ${repo}#${pr}"
@@ -1705,6 +1816,7 @@ do_merge() {
   fi
   note "merged ${repo}#${pr} at ${sha:0:7}"
   DID_MUTATE=1
+  gate_cache_drop "$repo" "$pr"
   notify_event "done" "merged ${repo}#${pr} at ${sha:0:7}" || true
   mark_linked_done "$repo" "$body" || true
 }
@@ -2138,7 +2250,7 @@ collect_pr_ids() {
   for repo in "${REPOS[@]}"; do
     repo_ok "$repo" || continue
     tmp="${CYCLE_DIR}/prs-$(repo_name "$repo").json"
-    if ! gh_out "$tmp" gh pr list -R "$repo" --base main --state open --limit 100 --json number; then
+    if ! gh_out "$tmp" gh pr list -R "$repo" --base main --state open --limit 100 --json number,headRefOid,baseRefOid; then
       log "pr list failed for ${repo}"
       continue
     fi
@@ -2151,6 +2263,14 @@ collect_pr_ids() {
       [[ -n $num ]] || continue
       PR_IDS+=("${repo}|${num}")
     done < <(jq -r '.[].number' "$tmp" | sort -n)
+    # Head and base from the same list read, lower-cased like GATE_SHA, so a
+    # step can find a needs-scott marker before reading the PR (#629).
+    local hb_num hb_head hb_base
+    while IFS=$'\t' read -r hb_num hb_head hb_base; do
+      [[ $hb_num =~ ^[0-9]+$ ]] || continue
+      PR_HEAD_HINT["${repo}#${hb_num}"]=${hb_head,,}
+      PR_BASE_HINT["${repo}#${hb_num}"]=${hb_base,,}
+    done < <(jq -r '.[] | [.number, (.headRefOid // ""), (.baseRefOid // "")] | @tsv' "$tmp" 2>/dev/null || true)
   done
 }
 
@@ -2439,6 +2559,24 @@ pr_needs_coderabbit() {
 }
 
 pr_is_sensitive() {
+  local repo=$1 pr=$2 key="${1}#${2}" ck="" rc=0 cached
+  if [[ $GATE_REPO == "$repo" && $GATE_PR == "$pr" && -n $GATE_SHA && -n $GATE_BASE_SHA ]]; then
+    ck="${GATE_SHA}|${GATE_BASE_SHA}|${GATE_PROTECTED}"
+    cached=${SENS_CACHE["$key"]:-}
+    if [[ -n $cached && ${cached%%$'\t'*} == "$ck" ]]; then
+      cached=${cached#*$'\t'}
+      PR_SENS_WHY=${cached#*$'\t'}
+      return "${cached%%$'\t'*}"
+    fi
+  fi
+  pr_is_sensitive_read "$repo" "$pr" || rc=$?
+  if [[ -n $ck ]]; then
+    SENS_CACHE["$key"]="${ck}"$'\t'"${rc}"$'\t'"${PR_SENS_WHY}"
+  fi
+  return "$rc"
+}
+
+pr_is_sensitive_read() {
   local repo=$1 pr=$2 files status filename previous p why
   PR_SENS_WHY=""
   if [[ $GATE_PROTECTED == y ]]; then
@@ -3456,6 +3594,35 @@ build_review_pack() {
   done
 }
 
+# 0 when a needs-scott marker named by the remaining arguments already exists
+# for this PR's head (and base) from the cycle's PR list: the step would only
+# find the PR handed to a person again. Logs one line and makes no gh call.
+# Each KIND is a marker prefix: "crconflict-sens" is keyed on head and base,
+# "fixscope" on the head only. A new head or base names a different marker, so
+# the PR is eligible again. No hint (or a push this cycle) means no skip.
+pr_parked_for_person() {
+  local repo=$1 pr=$2 step=$3 kind head base slug
+  shift 3
+  head=${PR_HEAD_HINT["${repo}#${pr}"]:-}
+  base=${PR_BASE_HINT["${repo}#${pr}"]:-}
+  sha_ok "$head" || return 1
+  slug=$(repo_slug "$repo")
+  for kind in "$@"; do
+    case "$kind" in
+      crconflict-sens)
+        sha_ok "$base" || continue
+        [[ -e ${STATE}/${kind}-${slug}-${pr}-${head}-${base} ]] || continue
+        ;;
+      *)
+        [[ -e ${STATE}/${kind}-${slug}-${pr}-${head} ]] || continue
+        ;;
+    esac
+    log "${step} skip ${repo}#${pr}: needs-scott ${kind} already recorded for ${head:0:7}"
+    return 0
+  done
+  return 1
+}
+
 step_cr_conflict_comment() {
   # Comment action. Does not use the grok slot. Every DIRTY PR, every cycle.
   # While autopilot is on, only after the head commit is at least 60 minutes old.
@@ -3465,6 +3632,7 @@ step_cr_conflict_comment() {
     repo=${item%%|*}
     pr=${item##*|}
     slug=$(repo_slug "$repo")
+    pr_parked_for_person "$repo" "$pr" crconflict crconflict-sens && continue
     rc=0
     merge_gate "$repo" "$pr" || rc=$?
     if (( rc == 3 )); then
@@ -3577,6 +3745,7 @@ step_conflict_fallback() {
     repo=${item%%|*}
     pr=${item##*|}
     slug=$(repo_slug "$repo")
+    pr_parked_for_person "$repo" "$pr" "conflict fallback" crconflict-sens && continue
     rc=0
     merge_gate "$repo" "$pr" || rc=$?
     if (( rc == 3 )); then
@@ -3716,6 +3885,7 @@ step_conflict_fallback() {
         if git -C "$dir" push origin "$GATE_BRANCH"; then
           note "pushed changelog merge for ${repo}#${pr}"
           DID_MUTATE=1
+          gate_cache_drop "$repo" "$pr"
         else
           log "push rejected ${repo}#${pr}; not forcing"
           needs_scott "conflict-push-${slug}-${pr}-${GATE_SHA}" \
@@ -4261,6 +4431,7 @@ step_independent_review() {
     fi
     (( ir_rc != 0 )) && log "independent review grok rc=${ir_rc} ${repo}#${pr}"
     ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA"
+    gate_cache_drop "$repo" "$pr"
     ir_post_comment "$repo" "$pr" "$GATE_SHA" || log "independent review comment failed ${repo}#${pr}"
     note "independent review ${repo}#${pr} $(jq -r '.verdict' "$result_file") head ${GATE_SHORT}"
     continue
@@ -4473,6 +4644,7 @@ step_fix_fallback() {
     repo=${item%%|*}
     pr=${item##*|}
     slug=$(repo_slug "$repo")
+    pr_parked_for_person "$repo" "$pr" "fix fallback" fixscope && continue
     rc=0
     merge_gate "$repo" "$pr" || rc=$?
     if (( rc == 3 )); then
@@ -4706,6 +4878,7 @@ step_fix_fallback() {
     printf '%s\n' $((rounds + 1)) > "$rounds_file"
     note "pushed fix ${repo}#${pr} round $((rounds + 1))"
     DID_MUTATE=1
+    gate_cache_drop "$repo" "$pr"
     comment_pr "$repo" "$pr" '@coderabbitai full review' "" || true
     continue
   done
@@ -5517,6 +5690,7 @@ step_dependabot_triage() {
       apply_dependabot_fix "$dir" "$before" "$branch" "$repo" "$pr"
       if [[ $DEP_FIX_RESULT == pushed ]]; then
         DID_MUTATE=1
+        gate_cache_drop "$repo" "$pr"
       fi
     else
       dependabot_reset_tree "$dir" "$before"
@@ -5588,6 +5762,7 @@ step_dependabot_triage() {
       if timeout 60 gh pr close "$pr" -R "$repo"; then
         note "dependabot triage ${repo}#${pr} CLOSE"
         DID_MUTATE=1
+        gate_cache_drop "$repo" "$pr"
       else
         log "dependabot triage close failed ${repo}#${pr}"
         needs_scott "dependabot-close-${slug}-${pr}-${sha}" \
@@ -6221,6 +6396,7 @@ cycle() {
   SCOPE_STATUS=""
   SCOPE_BULLET=""
   DID_MUTATE=0
+  gate_cache_reset
   CYCLE_DIR=$(mktemp -d "${STATE}/cycle.${LANE}.$$.XXXXXX")
   refresh_counts
   log "cycle start lane=${LANE} london=${LONDON_NOW} utc_today=${TODAY_UTC} week_start=${WEEK_START} runs_today=${RUNS_TODAY}/${DAY_CAP} runs_week=${RUNS_WEEK}/${WEEK_CAP} loop_cap=${LOOP_CAP} cr_hour_cap=${CR_HOUR_CAP} dry=${DRY}"
