@@ -1771,4 +1771,43 @@ PATH=$OLD_PATH
 hash -r
 printf '%s\n' "ok: $tname"
 
+# App-proposed body fields (#618): intake edits the body as the App, marked as
+# an editable proposal. The body is read whoever wrote it, so ready is allowed;
+# size L still goes back for a split.
+tname="App-written Size and done-checks in the body allow ready"
+reset_gh
+cat > "$ROOT/proposal-body.txt" << 'EOF'
+The colour of the banner is wrong on the settings page and should match the theme.
+
+Target repo: adamsuk/software-factory
+
+<!-- factory:proposal -->
+Proposed by intake, edit freely:
+Size: S
+- [ ] `scripts/test-banner.sh` (new) passes and shows the themed colour
+EOF
+write_issue "Colour is wrong" "$ROOT/proposal-body.txt" "$EMPTY"
+run adamsuk/software-factory 618
+[[ "$status" -eq 0 ]] || fail "expected exit 0 for proposed fields, got $status"
+[[ ! -s "$OUT" ]] || fail "proposed fields were re-asked"
+printf '%s\n' "ok: $tname"
+
+tname="App-proposed Size L is still sent back for a split"
+reset_gh
+sed 's/^Size: S$/Size: L/' "$ROOT/proposal-body.txt" > "$ROOT/proposal-body-l.txt"
+write_issue "Colour is wrong" "$ROOT/proposal-body-l.txt" "$EMPTY"
+run adamsuk/software-factory 618
+[[ "$status" -eq 2 ]] || fail "expected exit 2 for size L, got $status"
+grep -F -q 'too large for one work order' "$OUT" || fail "no split question"
+printf '%s\n' "ok: $tname"
+
+tname="App-proposed target outside FACTORY_REPOS is refused"
+reset_gh
+sed 's#^Target repo: .*#Target repo: evil/other#' "$ROOT/proposal-body.txt" > "$ROOT/proposal-body-x.txt"
+write_issue "Colour is wrong" "$ROOT/proposal-body-x.txt" "$EMPTY"
+run adamsuk/software-factory 618
+[[ "$status" -eq 2 ]] || fail "expected exit 2 for foreign target, got $status"
+grep -F -q 'Which repository' "$OUT" || fail "no repo question"
+printf '%s\n' "ok: $tname"
+
 printf '%s\n' "ok: triage-ask"
