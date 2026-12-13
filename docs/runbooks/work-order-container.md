@@ -10,6 +10,8 @@ is missing. Nothing here has a default on purpose.
 | `FACTORY_CONTAINER_IMAGE` | Required. An image that carries the `grok` CLI and whatever the target repo's tests need. |
 | `FACTORY_CONTAINER_NETWORK` | Required. `none`, or the name of a network the runtime reports as internal. |
 | `FACTORY_CONTAINER_PROXY` | Optional. `http(s)://host[:port]`, no credentials. Set as `HTTPS_PROXY`, `HTTP_PROXY` and the lower-case forms inside the container. |
+| `FACTORY_GROK_BIN` | Optional, grok only. A grok binary on the host, mounted read-only at `/usr/local/bin/grok`, for an image that has none. Exit 9 if it is not an executable file. Builds honour it the same way station runs do. |
+| `FACTORY_GROK_AUTH_FILE` | Optional, grok only, used only when `XAI_API_KEY` is unset. The grok login file, mounted read-only in an empty tmpfs `/factory-home/.grok`. Exit 9 if it is not a readable file at an absolute path. It is a long-lived account credential in reach of the model (AGENTS.md section 7). |
 
 ## What the script checks
 
