@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13 (note Harden-Runner inheritance in changelog.yml)
+
+### Changed
+
+- `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pinned `46b06cea07f9e64621fdf066ba77ac6915163d43`) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
+
 ## 2026-12-13 (protect watcher and container code)
 
 ### Changed
