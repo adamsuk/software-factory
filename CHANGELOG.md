@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-13 (watcher token cannot expire mid-cycle)
+
+### Fixed
+
+- `scripts/gh-app-token.sh` takes `FACTORY_GH_TOKEN_MIN_TTL` (seconds, default 300) and mints a fresh token when the cached one has less left. `scripts/watcher/watch.sh` asks for 3000 s at cycle start and refreshes with 900 s before each lane stage, so a 40 to 45 minute cycle no longer ends in HTTP 401. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#687).
+
 ## 2026-12-13 (protect watcher and container code)
 
 ### Changed
