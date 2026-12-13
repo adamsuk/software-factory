@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13 (watcher token cannot expire mid-cycle)
+
+### Fixed
+
+- `scripts/gh-app-token.sh` takes `FACTORY_GH_TOKEN_MIN_TTL` (seconds, default 300) and mints a fresh token when the cached one has less left. `scripts/watcher/watch.sh` asks for 3000 s at cycle start and refreshes with 900 s before each lane stage, so a 40 to 45 minute cycle no longer ends in HTTP 401. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#687).
+
 ## 2026-12-13 (protect watcher and container code)
 
 ### Changed
@@ -55,6 +61,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
+
+## 2026-12-10 (Ollama egress docs for shell-started watchers)
+
+### Changed
+
+- `adapters/README.md` ("Local models (Ollama)"): `FACTORY_EGRESS_ALLOW_EXTRA` is read only by `containers/watcher/dind-setup.sh` (the Compose watcher). Added the steps for a shell-started watcher, which uses the Quadlet proxy: add the host to `containers/egress-proxy/allowlist.txt` (baked into the image), rebuild, restart `factory-egress-proxy.service` (#631).
 
 ## 2026-12-10 (watcher records a red check before it starts a fix)
 
