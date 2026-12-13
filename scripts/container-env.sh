@@ -133,6 +133,36 @@ provider_settings() {
 #                           It is a long-lived account credential in reach of
 #                           the model: use XAI_API_KEY where one exists
 #                           (AGENTS.md section 7).
+# container_identity <kind> <owner/repo> <issue-or-pr> <provider>
+# Sets container_id_args: a readable, unique --name and the factory.* labels,
+# so `docker ps` shows the job, repo and issue (#641). The name is
+# factory-<kind>-<repo short name>-<ref>-<UTC yyyymmddThhmmss>, cut to Docker's
+# [a-zA-Z0-9][a-zA-Z0-9_.-]* and under 128 characters; factory-station-<time>
+# when the kind or ref is unknown. factory.station=1 stays (orphan cleanup).
+container_id_args=()
+container_identity() {
+  local kind=${1:-} repo=${2:-} ref=${3:-} provider=${4:-} now started short cname
+  now=$(date -u +%Y%m%dT%H%M%S)
+  started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  short=${repo##*/}
+  cname=factory-station-$now
+  if [[ -n $kind && -n $ref ]]; then
+    cname="factory-$kind-$short-$ref"
+    cname=$(printf '%s' "$cname" | LC_ALL=C tr -c 'a-zA-Z0-9_.-' '-')
+    cname="${cname:0:100}-$now"
+  fi
+  container_id_args=(
+    --name "$cname"
+    --label factory.station=1
+    --label "factory.kind=$kind"
+    --label "factory.repo=$repo"
+    --label "factory.ref=$ref"
+    --label "factory.provider=$provider"
+    --label "factory.model=${FACTORY_MODEL:-}"
+    --label "factory.started=$started"
+  )
+}
+
 station_cmd=()
 station_container_command() {
   local provider=$1 workdir=$2 forward=$3 runtime image network proxy name path
@@ -169,9 +199,10 @@ station_container_command() {
     (die 9 "cannot start a container: ${names[*]} not set, and the container has no $provider login of its own (docs/runbooks/station-container.md)") || return 9
   fi
 
+  container_identity "${FACTORY_STATION_KIND:-}" "${FACTORY_STATION_REPO:-}" "${FACTORY_STATION_REF:-}" "$provider"
   station_cmd=(
     "$runtime" run --rm
-    --label factory.station=1
+    "${container_id_args[@]}"
     --cap-drop ALL
     --security-opt no-new-privileges
     --volume "$workdir:$workdir"

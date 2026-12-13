@@ -469,4 +469,33 @@ claude_start=$(printf '%s\n' "$main_src" | grep -c 'container_cmd\[@\]') || true
 # shellcheck disable=SC2016  # literal source text, not expansion
 [[ "$opencode_src" == *'"${container_cmd[@]}"'* ]] || fail "the opencode child is not prefixed with the container"
 
+# --- container name and labels (#641) ----------------------------------------
+tname="the builder container is named and labelled"
+named_order=$ROOT/named-order.md
+printf -- '---\nrepo: adamsuk/software-factory\nissue: 641\n---\nbody\n' > "$named_order"
+FACTORY_MODEL=test-model build_container_command "$clone" "$named_order"
+argv=" $(printf '%s ' "${container_cmd[@]}")"
+re=' --name factory-build-software-factory-641-[0-9]{8}T[0-9]{6} '
+[[ "$argv" =~ $re ]] || fail "no readable --name: $argv"
+for l in factory.station=1 factory.kind=build factory.repo=adamsuk/software-factory factory.ref=641 \
+  factory.provider=grok factory.model=test-model; do
+  assert_contains "$argv" " --label $l " "missing label $l"
+done
+re=' --label factory.started=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z '
+[[ "$argv" =~ $re ]] || fail "no factory.started label"
+build_container_command "$clone" "$named_order"
+assert_contains " $(printf '%s ' "${container_cmd[@]}")" " --label factory.model= " "factory.model not empty when unset"
+
+tname="a station container name is valid for unusual input"
+container_identity triage "owner/my.repo.name" "" grok
+assert_eq "${container_id_args[1]}" "${container_id_args[1]//[^a-zA-Z0-9_.-]/}"
+[[ "${container_id_args[1]}" == factory-station-* ]] || fail "empty ref: ${container_id_args[1]}"
+container_identity triage "owner/my.repo name!" 12 grok
+re='^factory-triage-my\.repo-name--12-[0-9]{8}T[0-9]{6}$'
+[[ "${container_id_args[1]}" =~ $re ]] || fail "dotted repo: ${container_id_args[1]}"
+container_identity review "o/$(printf 'x%.0s' {1..300})" 7 grok
+((${#container_id_args[1]} < 128)) || fail "name too long"
+re='^[a-zA-Z0-9][a-zA-Z0-9_.-]*$'
+[[ "${container_id_args[1]}" =~ $re ]] || fail "invalid name"
+
 echo "ok: container bench tests passed"

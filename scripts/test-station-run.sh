@@ -625,4 +625,17 @@ XAI_API_KEY=test-xai-key FACTORY_GROK_BIN="$work/no-such-grok" run_grok_wrap > /
 [[ $code -eq 9 ]] || fail "a missing FACTORY_GROK_BIN exited $code, want 9"
 pass
 
+tname="a read-only station container is named and labelled"
+: > "$RUNTIME_LOG"
+FACTORY_MODEL=test-model run_c --issue 75 --repo adamsuk/line intake /dev/null > /dev/null
+argv=" $(last_run) "
+re=' --name factory-triage-line-75-[0-9]{8}T[0-9]{6} '
+[[ "$argv" =~ $re ]] || fail "no readable --name: $argv"
+for l in factory.station=1 factory.kind=triage factory.repo=adamsuk/line factory.ref=75 \
+  factory.provider=opencode factory.model=test-model; do
+  [[ "$argv" == *" --label $l "* ]] || fail "missing label $l"
+done
+[[ "$argv" == *" --label factory.started="* ]] || fail "no factory.started label"
+pass
+
 echo "all station-run container tests passed"
