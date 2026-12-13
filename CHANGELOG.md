@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-09 (protect watcher and container code)
+## 2026-12-13 (protect watcher and container code)
 
 ### Changed
 
@@ -652,7 +652,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Rollback runbook for a GitHub Pages deployment and a Cloudflare Worker:
   `docs/runbooks/rollback-pages-and-workers.md` (#309).
-
 
 ## 2026-11-09 (pull request size labels)
 
