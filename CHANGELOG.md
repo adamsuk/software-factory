@@ -5,6 +5,12 @@
 
 - `scripts/test-prompt-tasks.sh`: an offline task set (`gh`, `grok`, `curl` denied) that checks `AGENTS.md` keeps its rule sections and anchors, the builder prompt keeps its key rules, and every role brief keeps its required sections. It runs `scripts/lint-prompts.sh` in the same script, prints `ok:` or `FAIL:` per task, and exits non-zero on any failure. Proofs run it against a deliberately broken fixture (`scripts/fixtures/prompt-tasks-broken/`) and two broken copies. The existing `tests` job picks it up through its `scripts/test-*.sh` glob, so no workflow change; `scripts/test-harness-eval.sh` is unchanged (#230).
 
+## 2026-12-13 (grok builder container honours the grok settings)
+
+### Fixed
+
+- `build_container_command` in `scripts/run-work-order.sh` now mounts `FACTORY_GROK_BIN` read-only at `/usr/local/bin/grok` and, with no `XAI_API_KEY`, `FACTORY_GROK_AUTH_FILE` read-only into a tmpfs `/factory-home/.grok`, with the same checks and exit 9 messages as `scripts/container-env.sh`. Builds with a subscription login no longer exit 127. Nothing changes when neither is set. New cases in `scripts/test-run-work-order.sh`; existing tests: none changed (#682).
+
 ## 2026-12-11 (progressive release in station 07)
 
 ### Added
