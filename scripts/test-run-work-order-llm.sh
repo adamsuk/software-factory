@@ -562,4 +562,44 @@ grep -qxF -- "$work/bin/claude" "$work/argv.txt" \
 grep -qxF -- "claude" "$work/argv.txt" || fail "the container does not run claude by name"
 grep -qF "RULES_MARKER_TEXT" "$work/stdin.txt" || fail "claude did not read the prompt"
 
+# --- the opencode prompt is readable inside the container too (#577)
+tname="opencode-container-prompt-mounted"
+work=$ROOT/opencode-container
+mkdir -p "$work/bin" "$work/clone"
+cat > "$work/bin/fakert" << 'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKERT_ARGV"
+while [[ $# -gt 0 && $1 != fake-image:test ]]; do shift; done
+shift
+exec "$@"
+MOCK
+cat > "$work/bin/opencode" << 'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$0" > "$OPENCODE_ARGV0"
+MOCK
+chmod +x "$work/bin/fakert" "$work/bin/opencode"
+FAKERT_ARGV=$work/argv.txt OPENCODE_ARGV0=$work/argv0.txt
+export FAKERT_ARGV OPENCODE_ARGV0
+(
+  dir=$work/clone
+  gh_config_dir=$work/ghconfig
+  mkdir -p "$gh_config_dir"
+  opencode_bin=$work/bin/opencode
+  container_cmd=(fakert run --rm --volume "$dir:$dir" fake-image:test)
+  PATH="$work/bin:$ORIG_PATH"
+  export PATH
+  run_opencode_builder
+) || fail "run_opencode_builder failed"
+prompt="$work/clone.opencode-prompt.txt"
+grep -qxF -- "$prompt:$prompt:ro" "$work/argv.txt" \
+  || fail "the opencode prompt file is not mounted read-only into the container"
+mount_line=$(grep -nxF -- "$prompt:$prompt:ro" "$work/argv.txt" | cut -d: -f1)
+image_line=$(grep -nxF -- "fake-image:test" "$work/argv.txt" | cut -d: -f1)
+((mount_line < image_line)) || fail "the opencode prompt mount comes after the image"
+[[ "$(sed -n "$((mount_line - 1))p" "$work/argv.txt")" == "--volume" ]] \
+  || fail "the opencode prompt mount is not preceded by --volume"
+grep -qxF -- "$work/bin/opencode" "$work/argv.txt" \
+  && fail "the host opencode path reached the container command"
+grep -qxF -- "opencode" "$work/argv.txt" || fail "the container does not run opencode by name"
+
 echo "ok  run-work-order llm backend tests"
