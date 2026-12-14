@@ -6,6 +6,12 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-14 (in-flight cap counts every open issue)
+
+### Fixed
+
+- The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
+
 ## 2026-12-14 (watcher window and interval from factory-env.sh)
 
 ### Fixed
