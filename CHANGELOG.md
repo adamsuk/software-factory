@@ -6,6 +6,12 @@
 
 - `scripts/check-test-assertions.sh` now also fails when a PR adds a skip (an early `exit 0`, `if false`, or a commented-out test case) to an existing `scripts/test-*.sh`, unless `approved-test-change` is present. New test scripts are unaffected. Fixtures added to `scripts/test-check-test-assertions.sh` (#651).
 
+## 2026-12-13 (one entry point for agent calls)
+
+### Added
+
+- `scripts/run-agent.sh` runs an agent call for grok, claudecode, opencode or stub through `adapters/<provider>/run.sh`, taking the provider from `--provider` or `FACTORY_PROVIDER`, and exits 2 with a clear message for an unknown one. New cases in `scripts/test-watcher-provider.sh`; existing tests: none changed (#633).
+
 ## 2026-12-13 (release source archives are attested)
 
 ### Added
