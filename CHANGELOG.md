@@ -6,6 +6,12 @@
 
 - `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pinned `46b06cea07f9e64621fdf066ba77ac6915163d43`) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
 
+## 2026-12-14 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
+
 ## 2026-12-14 (enrol cue)
 
 ### Changed
