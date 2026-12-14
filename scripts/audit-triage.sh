@@ -17,6 +17,10 @@
 # `NEW` or `MATCH <n>` (optionally `MATCH #<n>`) where <n> is in the open-issue list it was shown, so text
 # it read cannot widen what this script writes.
 #
+# Backs off cleanly (exit 0, writes nothing) when the parent is already closed:
+# the workflow serializes triage per parent, so a second run for the same parent
+# starts after the first closed it and must not comment, file or close again.
+#
 # Exit 0 on success (including no candidates), 2 on bad arguments, 7 when gh or
 # the matcher fails. The audit itself stays read-only: it never runs this.
 set -euo pipefail
@@ -43,15 +47,30 @@ done
 matcher=${AUDIT_TRIAGE_MATCHER:-}
 [[ -n $matcher ]] || die 2 "AUDIT_TRIAGE_MATCHER is not set"
 
+# Claim check: a closed parent means an earlier run finished this cycle.
+parent_state=$(gh issue view "$parent" --repo "$repo" --json state --jq .state) \
+  || die 7 "gh issue view (parent state) failed"
+if [[ $parent_state == CLOSED ]]; then
+  echo "audit-triage: parent #$parent is already closed; another run handled it, nothing to do"
+  exit 0
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Split the candidate list: each top-level list item ("- ", "* ", "1. ") or
 # "### " heading starts one; indented lines belong to the current one.
 awk -v dir="$work" '
-  /^([-*]|[0-9]+\.|###) / { n++; f = sprintf("%s/cand.%03d", dir, n) }
+  /^([-*]|[0-9]+\.|###) / { n++; f = sprintf("%s/cand.%03d", dir, n); print > f; next }
+  # An unindented list-like line in another form must not fold into the previous
+  # candidate: record the first one and fail loud below.
+  /^([-*+]|[0-9]+[.)]|####*)[[:space:]]/ && !bad { bad = $0; print bad > (dir "/bad") }
   f != "" { print > f }
 ' "$cfile"
+
+if [[ -s $work/bad ]]; then
+  die 7 "candidates file has a list-like line the parser does not recognize ($(head -c 80 "$work/bad" | tr -d '\r')); use - , * , N. or ### "
+fi
 
 # A section that looks like it lists candidates but split into none (for example
 # "1) Title") must fail loud, not read as "no findings" and close the parent.
@@ -72,7 +91,8 @@ open_json=$(gh issue list --repo "$repo" --label factory --state open --limit "$
 open_list=$(printf '%s' "$open_json" | jq -r '.[] | "\(.number)\t\(.title | gsub("[\r\n]"; " "))"') \
   || die 7 "bad issue list"
 
-marker="<!-- factory:audit-triage parent=$parent -->"
+# Older runs left a parent-only marker; keep honouring it so they are not re-posted.
+legacy_marker="<!-- factory:audit-triage parent=$parent -->"
 updated=() filed=() skipped=()
 new_count=0
 
@@ -109,9 +129,12 @@ for cand in "$work"/cand.*; do
   fi
 
   if [[ -n $match ]]; then
+    # Per-candidate marker: two candidates matching one issue each get a comment.
+    cand_hash=$(sha256sum "$cand" | cut -c1-12)
+    marker="<!-- factory:audit-triage parent=$parent cand=$cand_hash -->"
     existing=$(gh issue view "$match" --repo "$repo" --json comments \
       --jq '.comments[].body') || die 7 "gh issue view failed"
-    if printf '%s' "$existing" | grep -qF "$marker"; then
+    if printf '%s' "$existing" | grep -qF -e "$marker" -e "$legacy_marker"; then
       skipped+=("#$match (already commented this cycle)")
       continue
     fi

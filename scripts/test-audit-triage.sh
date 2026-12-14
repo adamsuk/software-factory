@@ -141,6 +141,21 @@ run
 grep -q '^issue comment 290 ' "$work/calls" || fail "no comment on #290"
 pass
 
+tname="valid / 1) Title / valid -> 7, not folded into the first candidate (#270)"; reset
+printf '## Candidate issues\n\n- First thing\n  Acceptance: x\n1) Second thing\n- Third thing\n' > "$work/cands.md"
+run
+[[ $status -eq 7 ]] || fail "status $status"
+grep -q 'does not recognize' "$work/stderr" || fail "message does not name the unrecognized form: $(cat "$work/stderr")"
+if grep -qE '^issue (create|comment|close) ' "$work/calls" 2> /dev/null; then fail "wrote despite malformed item"; fi
+pass
+
+tname="indented continuation and prose still fold in (#270)"; reset
+printf '## Candidate issues\n\n- First thing\n  1) indented note\n  Acceptance: x\nSome prose line\n' > "$work/cands.md"
+echo 'NEW' > "$work/answer"
+run
+[[ $status -eq 0 ]] || fail "status $status: $(cat "$work/stderr")"
+pass
+
 tname="list items in an unrecognized format -> 7, parent left open"; reset
 printf '## Candidate issues\n\n1) Enable push protection\n   Acceptance: x\n' > "$work/cands.md"
 run
@@ -162,6 +177,46 @@ printf '## Candidate issues\n\n- Gap one\n  Acceptance: x\n- Gap two\n  Acceptan
 printf 'MATCH ##41\nMATCH #0\n' > "$work/answer"
 run
 [[ $(grep -c '^issue create ' "$work/calls") -eq 2 ]] || fail "expected two creates"
+pass
+
+tname="already-closed parent: back off, write nothing (#266)"; reset
+printf '## Candidate issues\n\n- Something new\n  Acceptance: x\n' > "$work/cands.md"
+echo 'NEW' > "$work/answer"
+echo 'CLOSED' > "$work/comments.9"
+run
+[[ $status -eq 0 ]] || fail "status $status: $(cat "$work/stderr")"
+grep -q 'already closed' "$work/out" || fail "no back-off message"
+if grep -qE '^issue (comment|create|close) ' "$work/calls"; then fail "wrote after back-off: $(cat "$work/calls")"; fi
+[[ ! -f "$work/mcount" ]] || fail "matcher ran after back-off"
+pass
+
+tname="two runs for one parent: the second backs off (#266)"; reset
+printf '## Candidate issues\n\n- Something new\n  Acceptance: x\n' > "$work/cands.md"
+echo 'NEW' > "$work/answer"
+echo 'OPEN' > "$work/comments.9"
+run
+[[ $status -eq 0 ]] || fail "first run status $status"
+# the first run closed the parent; the serialized second run now sees CLOSED
+echo 'CLOSED' > "$work/comments.9"
+run
+[[ $status -eq 0 ]] || fail "second run status $status"
+[[ $(grep -c '^issue create ' "$work/calls") -eq 1 ]] || fail "expected exactly one create"
+[[ $(grep -c '^issue close ' "$work/calls") -eq 1 ]] || fail "expected exactly one close"
+pass
+
+tname="two candidates matching one issue both post, rerun posts neither"; reset
+printf '## Candidate issues\n\n- Gap alpha\n  Acceptance: alpha done.\n- Gap beta\n  Acceptance: beta done.\n' > "$work/cands.md"
+printf 'MATCH 40\nMATCH 40\n' > "$work/answer"
+run
+[[ $status -eq 0 ]] || fail "status $status: $(cat "$work/stderr")"
+[[ $(grep -c '^issue comment 40 ' "$work/calls") -eq 2 ]] || fail "expected two comments on #40"
+grep -q 'alpha done' "$work/comments.log" || fail "alpha evidence missing"
+grep -q 'beta done' "$work/comments.log" || fail "beta evidence missing"
+sed -n '/^--- #40/,$p' "$work/comments.log" | grep -v '^--- ' > "$work/comments.40"
+rm -f "$work/calls" "$work/comments.log" "$work/mcount"
+printf 'MATCH 40\nMATCH 40\n' > "$work/answer"
+run
+[[ $(grep -c '^issue comment 40 ' "$work/calls" || true) -eq 0 ]] || fail "rerun double-posted"
 pass
 
 tname="gh failure -> 7"; reset

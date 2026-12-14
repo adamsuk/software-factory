@@ -4,6 +4,8 @@ Use this runbook to roll back a live GitHub Pages site or a Cloudflare Worker in
 
 Set `$OWNER` and `$REPO` to the target repository (`$OWNER/$REPO`). Read the other placeholders from that repository, as each section describes. No force-push.
 
+Anyone on call can roll back without a second approval. Rolling back needs no sign-off from the maintainer or anyone else. Approving a later deploy to the `production` environment is separate and still needs its required reviewer.
+
 ## GitHub Pages
 
 Find the deploy workflow, the environment and the concurrency group in the target repository.
