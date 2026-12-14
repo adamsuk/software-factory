@@ -6,6 +6,12 @@
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring beyond an hour, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
 
+## 2026-12-14 (opencode back-end works inside the builder container)
+
+### Fixed
+
+- `run_opencode_builder` in `scripts/run-work-order.sh` mounts its prompt file (`$dir.opencode-prompt.txt`, a sibling of the clone) read-only into the container with `add_container_ro_file`, and runs the image's own `opencode` by name instead of the host-resolved path, as #576 did for claude. New case in `scripts/test-run-work-order-llm.sh` (#577).
+
 ## 2026-12-14 (factory TUI snapshot collector)
 
 ### Added
