@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-14 (station image ShellCheck matches CI)
+
+### Fixed
+
+- The station image installs ShellCheck 0.11.0 from the official release, pinned and digest-verified to the version the ShellCheck CI job uses, instead of Debian's 0.10.0. Since work orders run `agents.test_command` inside the image (#164), 0.10.0 failed every build on main's own test scripts: it reports SC2317 where 0.11.0 reports SC2329, which those scripts already disable. `scripts/build-station-image.sh` holds the pin; `scripts/test-station-image-packages.sh` fails if it drifts from `lint.yml` or if ShellCheck comes back from apt. Checked by building the image and running the full `test_command` in it (exit 0).
+
 ## 2026-12-14 (prompt task set guards AGENTS.md and role briefs)
 
 ### Added

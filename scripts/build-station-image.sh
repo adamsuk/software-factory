@@ -28,6 +28,11 @@ OPENCODE_VERSION="1.19.6"
 # line in that release's checksums file.
 GH_VERSION="2.103.3"
 GH_SHA256="4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d"
+# The ShellCheck version, matching the CI job (.github/workflows/lint.yml); the
+# digest is that release's linux.x86_64 .tar.gz. scripts/test-station-image-packages.sh
+# fails if this and lint.yml disagree.
+SHELLCHECK_VERSION="0.11.0"
+SHELLCHECK_SHA256="b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6"
 
 # The tags the runbook tells a host to export. The station tag carries both
 # pinned versions, so a bump cannot silently reuse an old image.
@@ -76,6 +81,8 @@ for target in "${targets[@]}"; do
         --build-arg "OPENCODE_VERSION=$OPENCODE_VERSION" \
         --build-arg "GH_VERSION=$GH_VERSION" \
         --build-arg "GH_SHA256=$GH_SHA256" \
+        --build-arg "SHELLCHECK_VERSION=$SHELLCHECK_VERSION" \
+        --build-arg "SHELLCHECK_SHA256=$SHELLCHECK_SHA256" \
         --file "$here/containers/station/Containerfile" "$here/containers/station"
       ;;
     proxy)
