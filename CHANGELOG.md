@@ -6,6 +6,12 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-13 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-13 (reviewer brief matches the watcher's review record)
 
 ### Fixed
