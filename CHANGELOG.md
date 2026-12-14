@@ -6,6 +6,12 @@
 
 - `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
 
+## 2026-12-14 (watcher window and interval from factory-env.sh)
+
+### Fixed
+
+- `watch.sh` no longer disagrees with itself: `usage` said every 10 minutes, 08:00 to 22:00, while the loop slept 180 seconds inside 07:00 to 24:00. The window, time zone and cycle sleep are now `FACTORY_WATCH_HOURS`, `FACTORY_WATCH_TZ` (new, default `Europe/London`) and `FACTORY_WATCH_SLEEP` (new, default `180`), read once in `scripts/watcher/factory-env.sh` and used by the window check, status text, log lines and `usage`. Documented in `scripts/watcher/README.md`. New case in `scripts/test-watcher-env.sh`, no existing assertion changed. Touches `scripts/watcher/**` (protected), so it needs the maintainer's review (#522).
+
 ## 2026-12-14 (opencode back-end works inside the builder container)
 
 ### Fixed
