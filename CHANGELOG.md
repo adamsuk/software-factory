@@ -6,6 +6,12 @@
 
 - `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
 
+## 2026-12-13 (reviewer brief matches the watcher's review record)
+
+### Fixed
+
+- `agents/roles/reviewer.md` no longer says `scripts/watcher` skips the four-field review record; it describes what `ir_post_comment` posts. `t_ir_record` now asserts the comment carries the full 40-character head SHA (#653).
+
 ## 2026-12-13 (one entry point for agent calls)
 
 ### Added
