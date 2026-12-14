@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-14 (enrol cue)
+
+### Changed
+
+- `adamsuk/cue` joins the default repo list in `scripts/triage-ask.sh` and `scripts/triage-apply-answers.sh` (used when `FACTORY_REPOS` is unset), so a triage answer naming it is applied; both scripts' comments now say "eight-repo default". New cases in `scripts/test-triage-ask.sh` and `scripts/test-triage-apply-answers.sh` cover it (existing tests: one loop list extended, no assertion changed or removed). The README lists cue as a delivery repo. cue gets its own `.github/factory.yml`, `AGENTS.md`, `CHANGELOG.md` and CI in its onboarding PR. Operator follow-up: add `adamsuk/cue` to `FACTORY_REPOS` on the factory host and install the GitHub App on it.
+
 ## 2026-12-14 (in-flight cap counts every open issue)
 
 ### Fixed
