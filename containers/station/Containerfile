@@ -4,7 +4,7 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
-# jq, PyYAML and shellcheck are what scripts/*.sh call; curl and
+# jq and PyYAML are what scripts/*.sh call (shellcheck is installed below, pinned); curl and
 # ca-certificates are for the CLI and git over HTTPS.
 #
 # apt goes over HTTPS: some hosts' egress refuses plain HTTP (a watcher host
@@ -18,7 +18,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     install -y --no-install-recommends ca-certificates \
   && apt-get update \
   && apt-get install -y --no-install-recommends \
-    bash coreutils curl findutils git jq python3 python3-yaml ripgrep shellcheck \
+    bash coreutils curl findutils git jq python3 python3-yaml ripgrep \
   && rm -rf /var/lib/apt/lists/*
 
 # gh from the official release, pinned and digest-verified. Debian's package
@@ -33,6 +33,20 @@ RUN curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 120 -o /tmp/gh.ta
   && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
   && rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_linux_amd64" \
   && gh --version
+
+# shellcheck from the official release, pinned and digest-verified to the same
+# version as the ShellCheck CI job (.github/workflows/lint.yml). Debian trixie's
+# 0.10.0 reports SC2317 where 0.11.0 reports SC2329, which the test scripts
+# disable, so every work order's test_command failed in the image.
+ARG SHELLCHECK_VERSION
+ARG SHELLCHECK_SHA256
+RUN curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 120 -o /tmp/shellcheck.tar.gz \
+    "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz" \
+  && echo "${SHELLCHECK_SHA256}  /tmp/shellcheck.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/shellcheck.tar.gz -C /tmp \
+  && install -m 0755 "/tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck \
+  && rm -rf /tmp/shellcheck.tar.gz "/tmp/shellcheck-v${SHELLCHECK_VERSION}" \
+  && shellcheck --version
 
 ARG CLAUDE_CODE_VERSION
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
