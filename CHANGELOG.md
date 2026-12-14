@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-13 (in-flight cap counts every open issue)
+## 2026-12-14 (in-flight cap counts every open issue)
 
 ### Fixed
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
+
+## 2026-12-14 (triage can move an issue from blocked to ready)
+
+### Fixed
+
+- `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
 
 ## 2026-12-13 (attestation metrics script)
 
