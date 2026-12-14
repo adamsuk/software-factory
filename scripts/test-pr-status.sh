@@ -1028,6 +1028,50 @@ assert_status 7
 assert_no_output
 pass
 
+# Stale flag: no commit and no review for more than 7 days. Fixtures add the
+# commits and lastReview fields to an ordinary review-wait payload.
+stale_wait() {
+  # stale_wait <repo> <number> <committedDate> [lastReview submittedAt]
+  local repo=$1 number=$2 committed=$3 reviewed=${4:-}
+  local owner=${repo%%/*} name=${repo##*/} rv=""
+  arm_wait "$repo" "$number" false 2026-11-01T00:00:00Z "" ""
+  [[ -z "$reviewed" ]] || rv="{\"submittedAt\":\"$reviewed\"}"
+  waitq "$(wait_body false 2026-11-01T00:00:00Z "" "" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+pr = d["data"]["repository"]["pullRequest"]
+pr["commits"] = {"nodes": [{"commit": {"committedDate": sys.argv[1]}}]}
+pr["lastReview"] = {"nodes": [json.loads(sys.argv[2])] if sys.argv[2] else []}
+print(json.dumps(d))' "$committed" "$rv")" "$owner" "$name" "$number"
+}
+
+tname="an open pull request idle for more than 7 days is flagged stale"
+stale_wait o/staleold 1 2026-11-20T00:00:00Z
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/staleold
+assert_status 0
+grep -Eq 'o/staleold#1 .* stale=12 verdict=' "$stdout_file" \
+  || fail "expected stale=12, got: $(cat "$stdout_file")"
+pass
+
+tname="a recently active pull request is not flagged stale"
+stale_wait o/stalenew 1 2026-11-20T00:00:00Z 2026-12-01T00:00:00Z
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/stalenew
+assert_status 0
+grep -q 'stale=' "$stdout_file" && fail "recent review should clear stale: $(cat "$stdout_file")"
+stale_wait o/stalenew 2 2026-12-01T00:00:00Z
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/stalenew
+grep -q 'stale=' "$stdout_file" && fail "recent commit should not be stale: $(cat "$stdout_file")"
+pass
+
+tname="exactly 7 days idle is not stale; just over is"
+stale_wait o/staleedge 1 2026-11-25T12:00:00Z
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/staleedge
+grep -q 'stale=' "$stdout_file" && fail "exactly 7d is not stale: $(cat "$stdout_file")"
+stale_wait o/staleedge 1 2026-11-25T11:59:59Z
+FACTORY_REVIEW_WAIT_NOW=$NOW_WAIT run_script o/staleedge
+grep -q ' stale=7 ' "$stdout_file" || fail "expected stale=7: $(cat "$stdout_file")"
+pass
+
 tname="a gh pr list failure is reported"
 rm -f "$root/prs-o_omicron.json"
 cat > "$bin/gh" << 'FAKE2'
