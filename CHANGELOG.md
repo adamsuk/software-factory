@@ -6,6 +6,12 @@
 
 - A saved independent-review PASS is rewritten before its comment is posted when a CodeRabbit review thread on the current head is unresolved and not outdated, or a CodeRabbit review on that head is COMMENTED or CHANGES_REQUESTED with a substantive body. The verdict becomes FIX when those findings are small and in scope, or ESCALATE when a person is needed or the read fails. The comment lists each finding once, the model's own fix entries stay, and an outdated thread does not by itself block PASS. `merge_gate` and the 3-round fix cap are unchanged. A guard failure rewrites a saved PASS to ESCALATE (or removes it), so `step_merge` never reads it. Resolved and outdated threads are skipped by the comment-page check, and follow-up bot comments in one thread count as one finding. New `scripts/test-ir-open-coderabbit-v2.sh` (#451).
 
+## 2026-12-14 (factory TUI data model)
+
+### Added
+
+- New `factory_tui/` package: standard-library snapshot dataclasses plus pure `header(snapshot)` and `sections(snapshot)` in `model.py`, a sample `fixtures/snapshot.json`, tests in `factory_tui/test_model.py` and `scripts/test-factory-tui.sh`. No UI yet (#712, epic #697).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
