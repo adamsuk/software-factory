@@ -6,6 +6,12 @@
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring beyond an hour, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
 
+## 2026-12-14 (factory TUI data model)
+
+### Added
+
+- New `factory_tui/` package: standard-library snapshot dataclasses plus pure `header(snapshot)` and `sections(snapshot)` in `model.py`, a sample `fixtures/snapshot.json`, tests in `factory_tui/test_model.py` and `scripts/test-factory-tui.sh`. No UI yet (#712, epic #697).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
