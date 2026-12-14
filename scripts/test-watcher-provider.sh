@@ -254,7 +254,7 @@ for lane in watch watch.new; do
   if grep -Fq test-gh-token "$w/calls/runtime.log"; then fail "$lane: the token value is on the runtime argv"; fi
   w=$(GROK_TEST_GH_TOKEN=ghs_test-gh-token run_kind_case "$lane" claudecode plan "cc-plan-noapp" no)
   if grep -Fq -- 'GH_TOKEN' "$w/calls/runtime.log"; then fail "$lane: a token that is not the App's reached the plan provider"; fi
-  echo "ok: $lane plan runs the claudecode adapter as builder, with no grok on PATH"
+  echo "ok: $lane plan runs the claudecode adapter as foreman, with no grok on PATH"
   for p in "" grok; do
     w=$(GROK_TEST_GH_TOKEN=ghs_test-gh-token GROK_TEST_APP_ID=1 run_kind_case "$lane" "$p" plan "gplan-${p:-unset}" yes)
     [[ -s $w/calls/grok.calls ]] || fail "$lane: plan with FACTORY_PROVIDER='${p}' did not call grok"
@@ -281,7 +281,7 @@ for lane in watch watch.new; do
   if grep -Eq -- "--volume [^ ]*/orders:[^ ]*:ro" "$w/calls/runtime.log"; then fail "$lane: the orders directory was mounted read-only"; fi
   grep -Fq -- '--env GH_TOKEN' "$w/calls/runtime.log" || fail "$lane: foreman under claudecode did not get the bot token by name"
   if grep -Fq test-gh-token "$w/calls/runtime.log"; then fail "$lane: the token value is on the runtime argv"; fi
-  echo "ok: $lane foreman runs the claudecode adapter as builder, with no grok on PATH"
+  echo "ok: $lane foreman runs the claudecode adapter as foreman, with no grok on PATH"
   for p in "" grok; do
     w=$(GROK_TEST_GH_TOKEN=ghs_test-gh-token GROK_TEST_APP_ID=1 run_kind_case "$lane" "$p" foreman "gforeman-${p:-unset}" yes)
     [[ -s $w/calls/grok.calls ]] || fail "$lane: foreman with FACTORY_PROVIDER='${p}' did not call grok"

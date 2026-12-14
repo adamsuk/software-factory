@@ -1841,7 +1841,8 @@ run_grok_once() {
     # "Which roles may write"); the fix prompt still forbids commit and push.
     fix) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
     # conflict (#406, #617): the CHANGELOG-only merge resolution edits a target-repo
-    # checkout, like fix, so the adapter comes from the home-repo clone, so the same adapter route, role and model forwarding.
+    # checkout, like fix, so the adapter comes from the home-repo clone, with the
+    # same adapter route, role and model forwarding.
     conflict) provider=${FACTORY_PROVIDER:-grok}; role=builder ;;
   esac
   if [[ $provider != grok ]]; then
