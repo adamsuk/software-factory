@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-13 (serialize audit triage per research-cycle parent)
+
+### Fixed
+
+- Two sub-issues of one research-cycle parent closing close together can no longer both triage and close that parent. The `triage` job in `.github/workflows/line-audit.yml` now runs in a per-parent concurrency group, and `scripts/audit-triage.sh` backs off (exit 0, no writes) when the parent is already closed. New cases in `scripts/test-audit-triage.sh`; none changed (#266).
+
 ## 2026-12-13 (watcher token cannot expire mid-cycle)
 
 ### Fixed
