@@ -909,6 +909,10 @@ run_opencode_builder() {
   secrets_dir=${secrets_dir#Read(/}
   secrets_dir=${secrets_dir%/**)}
   { cat "$rules"; printf '\n\n'; cat "$fenced_order"; } > "$prompt"
+  # The prompt is a sibling of the clone, so mount it read-only (#577), and run
+  # the image's own opencode by name; the host path was only for the early check.
+  add_container_ro_file "$prompt"
+  local opencode_run=${opencode_bin##*/}
   perm=$(jq -nc --arg s "$secrets_dir" '{
     autoupdate: false,
     permission: {
@@ -954,7 +958,7 @@ run_opencode_builder() {
     bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
       cd "$1" && exec "$2" run --format json "${m[@]}" --file "$3" \
       "Carry out the attached rules and work order. Do not push or call gh."' \
-      _ "$dir" "$opencode_bin" "$prompt" \
+      _ "$dir" "$opencode_run" "$prompt" \
     > "$dir.opencode-raw.json" || rc=$?
   jq -s '{stopReason: "end_turn",
           num_turns: ([.[] | select(.type == "step_finish")] | length),
