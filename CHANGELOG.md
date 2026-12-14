@@ -6,6 +6,12 @@
 
 - A build, triage or foreman run that stops on the provider usage limit ("You've hit your 5-hour limit · resets …") no longer blocks the issue: it stays `factory:ready` (or `factory:triage`), no blocked comment or `needs-scott` entry is written, and the reset time is recorded in `state/provider-pause-until`. Both lanes skip provider calls, with one log line per cycle, until it passes. A provider exit 127 is reported once as a host problem and does not block the issue. `scripts/run-work-order.sh` now echoes the limit message on its exit 3. New `scripts/test-watcher-usage-limit.sh`; existing tests: none changed (#690).
 
+## 2026-12-14 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
+
 ## 2026-12-14 (enrol cue)
 
 ### Changed
