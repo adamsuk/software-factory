@@ -1,0 +1,4 @@
+date_utc,kind,repo,issue_or_pr,sessions,api_equiv_usd,result
+2026-12-14T08:00:00Z,build,acme/w,1,1,,ok
+2026-12-12T08:00:00Z,build,acme/w,2,1,,ok
+2026-11-01T08:00:00Z,build,acme/w,3,1,,ok
