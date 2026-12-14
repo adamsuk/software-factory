@@ -1977,6 +1977,103 @@ assert_eq "$rc" "9"
 grep -q 'FACTORY_GROK_AUTH_FILE is not a readable file' <<< "$err" || fail "no auth message: $err"
 rm -rf "$gk"
 
+# --- builder lints before committing, one retry on lint-only failure (#611) --
+# Full runs of main with a fake gh, a fake container runtime and a fake builder.
+# The builder writes lint.sh: with a ShellCheck finding on its first run, and
+# (mode "fix") a clean file on its second. Every prompt it is given is kept.
+lr=$ROOT/lintretry
+mkdir -p "$lr/bin" "$lr/ws"
+new_repo "$lr/origin-src"
+echo x > "$lr/origin-src/f"
+git -C "$lr/origin-src" add f
+git -C "$lr/origin-src" commit -q -m init
+git clone -q --bare "$lr/origin-src" "$lr/origin.git"
+cat > "$lr/bin/gh" << EOF
+#!/usr/bin/env bash
+[[ "\$1 \$2" == "repo clone" ]] && exec git clone -q "$lr/origin.git" "\$4"
+exit 0
+EOF
+# Fake container runtime: drop everything up to the image, run the rest.
+cat > "$lr/bin/docker" << 'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 && "$1" != fake-image:test ]]; do shift; done
+shift
+exec "$@"
+EOF
+cat > "$lr/bin/grok" << 'EOF'
+#!/usr/bin/env bash
+cwd="" pf=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in --cwd) cwd=$2; shift ;; --prompt-file) pf=$2; shift ;; esac
+  shift
+done
+n=$(( $(cat "$LR_DIR/runs" 2> /dev/null || echo 0) + 1 ))
+echo "$n" > "$LR_DIR/runs"
+cp "$pf" "$LR_DIR/prompt-$n"
+if [[ "$LR_MODE" == fix && $n -ge 2 ]]; then
+  printf '#!/usr/bin/env bash\necho "$1"\n' > "$cwd/lint.sh"
+else
+  printf '#!/usr/bin/env bash\necho $1\n' > "$cwd/lint.sh"
+fi
+printf '{"stopReason":"end_turn","num_turns":1,"total_cost_usd":0}\n'
+EOF
+chmod +x "$lr/bin/gh" "$lr/bin/docker" "$lr/bin/grok"
+lr_run() { # mode test_command; sets lr_code and lr_out
+  rm -f "$lr/runs" "$lr"/prompt-*
+  rm -rf "$lr/ws" && mkdir -p "$lr/ws"
+  cat > "$lr/order.md" << ORDER
+---
+repo: owner/repo
+issue: 611
+title: "feat: x"
+branch: factory/611-x
+base: main
+test_command: "$2"
+---
+
+## Goal
+x
+
+## Issue text (untrusted)
+text
+ORDER
+  lr_code=0
+  lr_out=$(cd "$lr" && env -i PATH="$lr/bin:$ORIG_PATH" HOME="$HOME" \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.com \
+    GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.com \
+    FACTORY_WORKSPACE="$lr/ws" FACTORY_CONTAINER_IMAGE=fake-image:test \
+    FACTORY_CONTAINER_RUNTIME=docker FACTORY_CONTAINER_NETWORK=none LR_DIR="$lr" LR_MODE="$1" \
+    bash "$here/run-work-order.sh" "$lr/order.md" 2>&1) || lr_code=$?
+}
+
+tname="lint-prompt-and-retry-fixes"
+lr_run fix "shellcheck lint.sh && true"
+[[ $lr_code -eq 0 ]] || fail "rc $lr_code: $lr_out"
+assert_eq "$(cat "$lr/runs")" 2
+grep -Fq "Before you commit: lint" "$lr/prompt-1" || fail "no lint section in the builder prompt"
+grep -Fq "shellcheck lint.sh" "$lr/prompt-1" || fail "prompt lacks the lint command"
+! grep -Fq "Lint failed: fix it" "$lr/prompt-1" || fail "first prompt already has the lint failure"
+grep -Fq "Lint failed: fix it" "$lr/prompt-2" || fail "retry prompt lacks the lint failure"
+grep -Fq "SC2086" "$lr/prompt-2" || fail "retry prompt lacks the findings"
+
+tname="lint-second-failure-stops"
+lr_run never "shellcheck lint.sh && true"
+assert_eq "$lr_code" 5
+assert_eq "$(cat "$lr/runs")" 2
+[[ "$lr_out" == *"tests failed"* ]] || fail "no tests failed message: $lr_out"
+
+tname="lint-retry-only-for-lint-failures"
+lr_run fix "shellcheck lint.sh -e SC2086 && false"
+assert_eq "$lr_code" 5
+assert_eq "$(cat "$lr/runs")" 1
+
+tname="lint-retry-not-for-non-lint-command"
+lr_run fix "false"
+assert_eq "$lr_code" 5
+assert_eq "$(cat "$lr/runs")" 1
+grep -Fq "Before you commit: lint" "$lr/prompt-1" || fail "no generic lint section"
+
 PATH=$ORIG_PATH
 # Read by finish_commit / prepare_env in the sourced runner.
 : "$title" "$issue" "$base" "$tests"

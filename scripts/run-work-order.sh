@@ -969,6 +969,28 @@ drop_appended_tests() {
 }
 
 
+# Lint part of a test command (#611): the leading "&&"-separated parts that
+# run a known linter. Prints nothing when the command does not start with one.
+lint_part() {
+  local rest=$1 seg out=""
+  local re='(^|[[:space:]/])(shellcheck|eslint|ruff|flake8|pylint|golangci-lint|rubocop|hadolint|biome|prettier|shfmt)([[:space:]]|$)|cargo[[:space:]]+(clippy|fmt)'
+  while [[ -n "$rest" ]]; do
+    if [[ "$rest" == *" && "* ]]; then seg=${rest%% && *}; rest=${rest#* && }; else seg=$rest; rest=""; fi
+    [[ "$seg" =~ $re ]] || break
+    out=${out:+$out && }$seg
+  done
+  printf '%s' "$out"
+}
+
+# Run a command string in the setup env when there is one.
+run_tests_cmd() {
+  if [[ ${#setup_env[@]} -gt 0 ]]; then
+    env -i "${setup_env[@]}" bash -c "$1"
+  else
+    bash -c "$1"
+  fi
+}
+
 main() {
   local push=false
   if [[ "${1:-}" == "--push" ]]; then push=true; shift; fi
@@ -1016,13 +1038,27 @@ main() {
   # never $order directly.
   fenced_order="$dir.fenced-order.md"
   fence_issue_text > "$fenced_order"
+  lint_cmd=$(lint_part "$tests")
+  {
+    printf '\n## Before you commit: lint\n\n'
+    if [[ -n "$lint_cmd" ]]; then
+      printf 'Run the repo lint command before you commit, and fix everything it reports in the files you added or changed:\n\n    %s\n\n' "$lint_cmd"
+    else
+      printf 'Run the repo lint command, if it has one, before you commit, and fix everything it reports in the files you added or changed.\n\n'
+    fi
+    printf 'If the test command fails only at lint, you get one retry to fix the findings.\n'
+  } >> "$fenced_order"
 
   # The grok child runs in a fresh container (#221). Build its prefix here,
   # before the GH_CONFIG_DIR trap, so a missing runtime or image stops the run
   # with a clear message instead of falling back to the shared box. Every
   # back-end (grok, claude, opencode) is wrapped (#388).
   build_container_command "$dir" "$fenced_order" "$llm_backend"
+  container_cmd_base=("${container_cmd[@]}")
 
+  # At most two passes: the second only after the test command failed at its
+  # lint part (#611). The body is not indented, to keep the builder block as is.
+  for lint_try in 0 1; do
   status=0
   # An empty GH_CONFIG_DIR for the builder child, so even a bypassed/missing
   # deny can't read the box's real gh config (~/.config/gh, tokens included).
@@ -1160,15 +1196,24 @@ main() {
 
   # Setup snapshots the environment. Drop the installation token first so
   # setup, that snapshot, and tests cannot inherit it. Leave GITHUB_TOKEN.
+  # Setup runs once; the lint retry pass only re-checks the tree.
   unset GH_TOKEN
-  prepare_env
+  [[ $lint_try -eq 0 ]] && prepare_env
   check_setup_tree
 
-  if [[ ${#setup_env[@]} -gt 0 ]]; then
-    env -i "${setup_env[@]}" bash -c "$tests" || die 5 "tests failed: $tests"
-  else
-    bash -c "$tests" || die 5 "tests failed: $tests"
-  fi
+  if run_tests_cmd "$tests"; then break; fi
+  # One in-run retry, only when the lint part of the test command is what
+  # fails. Any other failure, or a second lint failure, stops the run.
+  [[ $lint_try -eq 0 && -n "$lint_cmd" ]] || die 5 "tests failed: $tests"
+  lint_out=$(run_tests_cmd "$lint_cmd" 2>&1) && die 5 "tests failed: $tests"
+  echo "run-work-order: lint failed, one retry for the builder"
+  {
+    printf '\n## Lint failed: fix it (retry 1 of 1)\n\n'
+    printf 'The lint command "%s" failed on your commit. Fix only these findings, then run it again. Do not change anything else.\n\n' "$lint_cmd"
+    printf '%s\n' "$lint_out" | tail -n 80 | sed 's/^/    /'
+  } >> "$fenced_order"
+  container_cmd=("${container_cmd_base[@]}")
+  done
 
   write_bench_handoff
 
