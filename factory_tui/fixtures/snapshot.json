@@ -1,0 +1,13 @@
+{"refreshed": "2026-12-14T09:00:00Z",
+ "lanes": [{"name": "build", "state": "building", "building": 2}, {"name": "review", "state": "idle"}, {"name": "research", "state": "paused"}],
+ "issues": [
+  {"repo": "acme/widgets", "number": 11, "title": "Add widget cache", "labels": ["factory:building"]},
+  {"repo": "acme/widgets", "number": 12, "title": "Fix gadget parser", "labels": ["factory:review"]},
+  {"repo": "acme/gizmos", "number": 5, "title": "Rotate gizmo keys", "labels": ["factory:blocked"], "blocked_reason": "needs a maintainer decision"},
+  {"repo": "acme/gizmos", "number": 6, "title": "Rework CI matrix", "labels": ["factory:building"], "awaiting_approval": true},
+  {"repo": "acme/widgets", "number": 13, "title": "Unclear spec", "labels": ["factory:blocked"], "escalated": true, "blocked_reason": "reviewer escalated"}],
+ "prs": [
+  {"repo": "acme/widgets", "number": 21, "title": "Widget cache", "checks": "green", "review_verdict": "PASS", "gate": "ready", "protected": true},
+  {"repo": "acme/gizmos", "number": 22, "title": "Gizmo docs", "checks": "red", "review_verdict": "FIX", "unresolved_threads": 2, "gate": "blocked"}],
+ "budget": {"runs_today": 3, "runs_week": 14, "limit_today": 10, "limit_week": 50},
+ "log": ["09:00 build picked up acme/widgets#11", "08:45 review PASS acme/widgets#21"]}
