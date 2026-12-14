@@ -6,6 +6,12 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-14 (production environment named in station 07)
+
+### Changed
+
+- `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
+
 ## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
 
 ### Fixed
