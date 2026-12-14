@@ -6,6 +6,12 @@
 
 - `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
 
+## 2026-12-14 (production environment named in station 07)
+
+### Changed
+
+- `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
+
 ## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
 
 ### Fixed

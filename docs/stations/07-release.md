@@ -15,7 +15,7 @@ Labels record state only; they never grant approval.
 1. Take the `factory:release` issue and find the merged PR's deploy workflow and
    its production environment in the target repo.
 2. Scott approves the production deployment (the environment's required-reviewer
-   step). No agent approves it.
+   step). No agent approves it. See [Production environment](#production-environment).
 3. Record the approval in a comment on the issue with three facts:
    - **approver:** who approved (Scott),
    - **environment name:** the `environment:` name on the deploy job,
@@ -23,6 +23,18 @@ Labels record state only; they never grant approval.
 4. When the deploy succeeds, hand on a `factory:done` candidate to
    [station 08 Observe](https://github.com/adamsuk/software-factory/issues/50).
    Station 08 owns observing the result and the final `factory:done`.
+
+## Production environment
+
+Production approval is enforced by a GitHub environment named `production`
+with Scott (the maintainer) as its required reviewer. A deploy job that sets
+`environment: production` waits until Scott approves it. The practised
+rollback, including a `production` approval, is in the
+[practise log](../runbooks/rollback-pages-and-workers.md#practise-log).
+
+This note describes the setting; it does not create it. Creating the
+`production` environment and adding the required reviewer is a maintainer
+settings step. Agents never change repository settings.
 
 ## Progressive release
 
