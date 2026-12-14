@@ -4204,6 +4204,10 @@ step_independent_review() {
       continue
     fi
     marker="${STATE}/ireview-${slug}-${pr}-${GATE_SHA}"
+    if ir_attempts_exhausted "$repo" "$pr" "$GATE_SHA"; then
+      log "independent review ${repo}#${pr} ${GATE_SHORT}: ${IR_MAX_ATTEMPTS} failed attempts; not retrying this head"
+      continue
+    fi
     if [[ -e $marker ]]; then
       log "independent review ${repo}#${pr} ${GATE_SHORT}: started earlier but left no result; not rerunning"
       continue
@@ -4260,19 +4264,54 @@ step_independent_review() {
       continue
     fi
     (( ir_rc != 0 )) && log "independent review grok rc=${ir_rc} ${repo}#${pr}"
-    ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA"
+    if ! ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA"; then
+      # A failed run is not a verdict: no result, no comment, retry next cycle.
+      rm -f "$marker" "$result_file"
+      ir_record_failure "$repo" "$pr" "$GATE_SHA"
+      continue
+    fi
     ir_post_comment "$repo" "$pr" "$GATE_SHA" || log "independent review comment failed ${repo}#${pr}"
     note "independent review ${repo}#${pr} $(jq -r '.verdict' "$result_file") head ${GATE_SHORT}"
     continue
   done
 }
 
-# $1 grok JSON, $2 result file, $3 sha. Writes a verdict object.
+IR_MAX_ATTEMPTS=3
+
+ir_fail_file() {
+  printf '%s/ireview-fails-%s-%s-%s' "$STATE" "$(repo_slug "$1")" "$2" "$3"
+}
+
+# $1 repo, $2 pr, $3 sha. True when the head has used all its attempts.
+ir_attempts_exhausted() {
+  local f n=0
+  f=$(ir_fail_file "$1" "$2" "$3")
+  [[ -f $f ]] && n=$(tr -cd '0-9' < "$f")
+  (( ${n:-0} >= IR_MAX_ATTEMPTS ))
+}
+
+# Counts one failed review run for the head. The third failure tells the
+# maintainer once (the count never goes past the cap, so it cannot repeat).
+ir_record_failure() {
+  local f n=0
+  f=$(ir_fail_file "$1" "$2" "$3")
+  [[ -f $f ]] && n=$(tr -cd '0-9' < "$f")
+  n=$(( ${n:-0} + 1 ))
+  (( n > IR_MAX_ATTEMPTS )) && return 0
+  printf '%s\n' "$n" > "$f"
+  log "independent review run failed ${1}#${2} head ${3:0:7}: attempt ${n}/${IR_MAX_ATTEMPTS}"
+  if (( n == IR_MAX_ATTEMPTS )); then
+    notify_event needs-scott "independent review of ${1}#${2} head ${3:0:7} returned no usable verdict ${IR_MAX_ATTEMPTS} times; not retrying this head" || true
+  fi
+}
+
+# $1 grok JSON, $2 result file, $3 sha. Writes a verdict object. Returns 1 and
+# writes nothing when the output has no usable verdict (a failed run).
 # Structured output wins. Otherwise the last PASS, FIX, or ESCALATE object
 # in .text (or .result), including several JSON values or trailing text.
 # Then a final VERDICT line, or a final line that is exactly PASS, FIX, or
-# ESCALATE. Unparseable output becomes ESCALATE and records the grok path
-# in raw. The grok file is not rewritten.
+# ESCALATE. Unparseable output is a failed run: return 1, no result file.
+# The grok file is not rewritten.
 ir_save_result() {
   local out=$1 dest=$2 sha=$3 obj v
   obj=$(jq -c '
@@ -4327,7 +4366,7 @@ ir_save_result() {
       end
   ' "$out" 2>/dev/null || true)
   if [[ -z $obj || $obj == null ]]; then
-    obj=$(jq -nc --arg raw "$out" '{verdict:"ESCALATE",summary:"Independent review output was missing or not parseable.",agreed_behaviour:"not available",checks_ran:"not available",unasked_behaviour:"not available",blast_radius:"not available",fix:[],dismissed:[],escalate:["Review did not return a usable verdict."],raw:$raw}')
+    return 1
   fi
   v=$(jq -r '.verdict | tostring | ascii_upcase' <<< "$obj")
   # FIX with nothing to fix cannot be acted on.
