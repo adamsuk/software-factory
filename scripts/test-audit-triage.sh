@@ -204,6 +204,21 @@ run
 [[ $(grep -c '^issue close ' "$work/calls") -eq 1 ]] || fail "expected exactly one close"
 pass
 
+tname="two candidates matching one issue both post, rerun posts neither"; reset
+printf '## Candidate issues\n\n- Gap alpha\n  Acceptance: alpha done.\n- Gap beta\n  Acceptance: beta done.\n' > "$work/cands.md"
+printf 'MATCH 40\nMATCH 40\n' > "$work/answer"
+run
+[[ $status -eq 0 ]] || fail "status $status: $(cat "$work/stderr")"
+[[ $(grep -c '^issue comment 40 ' "$work/calls") -eq 2 ]] || fail "expected two comments on #40"
+grep -q 'alpha done' "$work/comments.log" || fail "alpha evidence missing"
+grep -q 'beta done' "$work/comments.log" || fail "beta evidence missing"
+sed -n '/^--- #40/,$p' "$work/comments.log" | grep -v '^--- ' > "$work/comments.40"
+rm -f "$work/calls" "$work/comments.log" "$work/mcount"
+printf 'MATCH 40\nMATCH 40\n' > "$work/answer"
+run
+[[ $(grep -c '^issue comment 40 ' "$work/calls" || true) -eq 0 ]] || fail "rerun double-posted"
+pass
+
 tname="gh failure -> 7"; reset
 cat > "$work/bin/gh" << 'F'
 #!/usr/bin/env bash
