@@ -6,6 +6,12 @@
 
 - `scripts/test-prompt-tasks.sh`: an offline task set (`gh`, `grok`, `curl` denied) that checks `AGENTS.md` keeps its rule sections and anchors, the builder prompt keeps its key rules, and every role brief keeps its required sections. It runs `scripts/lint-prompts.sh` in the same script, prints `ok:` or `FAIL:` per task, and exits non-zero on any failure. Proofs run it against a deliberately broken fixture (`scripts/fixtures/prompt-tasks-broken/`) and two broken copies. The existing `tests` job picks it up through its `scripts/test-*.sh` glob, so no workflow change; `scripts/test-harness-eval.sh` is unchanged (#230).
 
+## 2026-12-13 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-13 (reviewer brief matches the watcher's review record)
 
 ### Fixed
