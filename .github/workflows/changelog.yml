@@ -13,4 +13,4 @@ permissions:
 
 jobs:
   changelog:
-    uses: adamsuk/gh-factory/.github/workflows/changelog.yml@35b16b67eb971200e5e4fc1db7a6dd9b2c8ae2a7 # main
+    uses: adamsuk/gh-factory/.github/workflows/changelog.yml@6fe317398acb62d38c2417dc67309587801a8e95 # main
