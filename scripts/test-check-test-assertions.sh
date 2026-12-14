@@ -104,4 +104,22 @@ make_repo "$work/r9" "$base" "$base"
 [[ "$(code_of "$work/r9" --label-present maybe)" == "2" ]] || fail "expected exit 2"
 pass
 
+# Merge-group style: the base is a raw commit SHA, not a branch name, and the
+# head is a merge commit on top of it.
+sha_check() {
+  local dir=$1 sha; shift
+  sha=$(git -C "$dir" rev-parse main)
+  ( cd "$dir" && bash "$check" --base "$sha" --head HEAD "$@" > /dev/null 2>&1 ) && echo 0 || echo $?
+}
+
+tname="a merge-group base SHA: a weakened assertion fails"
+make_repo "$work/r10" "$base" 'assert_eq "$got" "something else"'
+[[ "$(sha_check "$work/r10")" == "1" ]] || fail "expected exit 1 with a SHA base"
+pass
+
+tname="a merge-group base SHA: an added assertion passes"
+make_repo "$work/r11" "$base" "$base"$'\n''assert_eq "$other" "new"'
+[[ "$(sha_check "$work/r11")" == "0" ]] || fail "additions must pass with a SHA base"
+pass
+
 echo "all check-test-assertions tests passed"

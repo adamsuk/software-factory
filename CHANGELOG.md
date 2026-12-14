@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14 (Test assertions runs on merge_group)
+
+### Changed
+
+- The `Test assertions` job in `.github/workflows/lint.yml` now also runs on `merge_group`, diffing against `github.event.merge_group.base_sha` (passed through the environment). The override label applies only on `pull_request`. New cases in `scripts/test-check-test-assertions.sh`; no existing assertion changed. Touches `.github/workflows/**`, a protected path: maintainer review requested (#648).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
