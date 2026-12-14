@@ -6,6 +6,12 @@
 
 - `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
 
+## 2026-12-14 (stale flag in pr-status.sh)
+
+### Added
+
+- `scripts/pr-status.sh` prints `stale=<days>` before `verdict=` for an open pull request whose latest commit and latest review are both more than 7 days old. The verdict is unchanged. New cases in `scripts/test-pr-status.sh`; no existing assertion changed (#534).
+
 ## 2026-12-14 (factory TUI data model)
 
 ### Added
