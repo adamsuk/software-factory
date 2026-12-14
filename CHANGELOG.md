@@ -6,6 +6,12 @@
 
 - `scripts/test-prompt-tasks.sh`: an offline task set (`gh`, `grok`, `curl` denied) that checks `AGENTS.md` keeps its rule sections and anchors, the builder prompt keeps its key rules, and every role brief keeps its required sections. It runs `scripts/lint-prompts.sh` in the same script, prints `ok:` or `FAIL:` per task, and exits non-zero on any failure. Proofs run it against a deliberately broken fixture (`scripts/fixtures/prompt-tasks-broken/`) and two broken copies. The existing `tests` job picks it up through its `scripts/test-*.sh` glob, so no workflow change; `scripts/test-harness-eval.sh` is unchanged (#230).
 
+## 2026-12-14 (audit-triage rejects a malformed list item)
+
+### Fixed
+
+- `scripts/audit-triage.sh` now exits 7 with a clear message on an unindented list-like line (`1) Title`, `+ `, `####`) that is not an accepted item start, instead of folding it into the previous candidate's body. New fixture tests in `scripts/test-audit-triage.sh`; existing assertions unchanged (#270).
+
 ## 2026-12-14 (stale flag in pr-status.sh)
 
 ### Added
