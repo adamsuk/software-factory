@@ -6,6 +6,12 @@
 
 - `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
 
+## 2026-12-14 (station image ShellCheck matches CI)
+
+### Fixed
+
+- The station image installs ShellCheck 0.11.0 from the official release, pinned and digest-verified to the version the ShellCheck CI job uses, instead of Debian's 0.10.0. Since work orders run `agents.test_command` inside the image (#164), 0.10.0 failed every build on main's own test scripts: it reports SC2317 where 0.11.0 reports SC2329, which those scripts already disable. `scripts/build-station-image.sh` holds the pin; `scripts/test-station-image-packages.sh` fails if it drifts from `lint.yml` or if ShellCheck comes back from apt. Checked by building the image and running the full `test_command` in it (exit 0).
+
 ## 2026-12-14 (prompt task set guards AGENTS.md and role briefs)
 
 ### Added
