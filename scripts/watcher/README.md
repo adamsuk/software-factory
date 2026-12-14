@@ -47,7 +47,7 @@ The lanes can also run as a Docker Compose project that restarts them: `docs/run
 
 ## Lanes
 
-Both lanes are long-running bash processes. Each cycle ends with a cycle sleep (`FACTORY_WATCH_SLEEP`, default 180 seconds).
+Both lanes are long-running bash processes. Each cycle ends with a cycle sleep: the default is the 180-second cycle sleep, set by `FACTORY_WATCH_SLEEP`.
 
 - Main lane, `watch.sh`. No `LANE` override (committed default `main`). Lock `watch.lock`. Log `watch.log`.
 - Build lane, `watch.sh` with `LANE=build` (`watch.new.sh` is a wrapper that sets it). Lock `watch-build.lock`. Log `watch-build.log`.
