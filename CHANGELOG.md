@@ -6,6 +6,12 @@
 
 - `factory_tui/collect.py`: `snapshot()` builds the TUI model snapshot read-only from watcher state under `$FACTORY_HOME` (heartbeat and status files, budget and ledger, `needs-scott.md` build-fail reasons, log tails), one `gh api graphql` call per repo in `FACTORY_REPOS`, and `scripts/pr-status.sh` for open factory PRs. A missing or unreadable source gives an empty section. `factory_tui/test_collect.py` runs against a fixture state directory and a stub `gh`, and `scripts/test-factory-tui.sh` runs it (#713).
 
+## 2026-12-14 (station image ShellCheck matches CI)
+
+### Fixed
+
+- The station image installs ShellCheck 0.11.0 from the official release, pinned and digest-verified to the version the ShellCheck CI job uses, instead of Debian's 0.10.0. Since work orders run `agents.test_command` inside the image (#164), 0.10.0 failed every build on main's own test scripts: it reports SC2317 where 0.11.0 reports SC2329, which those scripts already disable. `scripts/build-station-image.sh` holds the pin; `scripts/test-station-image-packages.sh` fails if it drifts from `lint.yml` or if ShellCheck comes back from apt. Checked by building the image and running the full `test_command` in it (exit 0).
+
 ## 2026-12-14 (prompt task set guards AGENTS.md and role briefs)
 
 ### Added
