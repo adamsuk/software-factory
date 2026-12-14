@@ -6,6 +6,12 @@
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
+## 2026-12-14 (factory TUI data model)
+
+### Added
+
+- New `factory_tui/` package: standard-library snapshot dataclasses plus pure `header(snapshot)` and `sections(snapshot)` in `model.py`, a sample `fixtures/snapshot.json`, tests in `factory_tui/test_model.py` and `scripts/test-factory-tui.sh`. No UI yet (#712, epic #697).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
