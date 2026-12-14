@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
 
+## 2026-12-14 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
+
 ## 2026-12-14 (enrol cue)
 
 ### Changed
