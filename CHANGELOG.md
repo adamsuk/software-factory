@@ -6,6 +6,12 @@
 
 - A saved independent-review PASS is rewritten before its comment is posted when a CodeRabbit review thread on the current head is unresolved and not outdated, or a CodeRabbit review on that head is COMMENTED or CHANGES_REQUESTED with a substantive body. The verdict becomes FIX when those findings are small and in scope, or ESCALATE when a person is needed or the read fails. The comment lists each finding once, the model's own fix entries stay, and an outdated thread does not by itself block PASS. `merge_gate` and the 3-round fix cap are unchanged. A guard failure rewrites a saved PASS to ESCALATE (or removes it), so `step_merge` never reads it. Resolved and outdated threads are skipped by the comment-page check, and follow-up bot comments in one thread count as one finding. New `scripts/test-ir-open-coderabbit-v2.sh` (#451).
 
+## 2026-12-13 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
 ## 2026-12-13 (serialize audit triage per research-cycle parent)
 
 ### Fixed
