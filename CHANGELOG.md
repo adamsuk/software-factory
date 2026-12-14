@@ -6,6 +6,12 @@
 
 - `scripts/triage-ask.sh` joins the wrapped lines of a `- [ ]` item and judges the full text; counts a short item with a code span plus an observable verb or negation (and a "CHANGELOG entry") as checkable; and honours an approver line `Done-checks: accepted`. `scripts/check-criteria-resolve.sh` resolves globs such as `scripts/test-*.sh` and existing directories such as `scripts/watcher`. New cases in both test suites, no existing assertion changed (#643).
 
+## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
+
+### Fixed
+
+- `scripts/audit-triage.sh` marks its issue comments per parent and candidate, so a second candidate matching the same open issue is no longer dropped. Re-runs still do not double-post, and the old parent-only marker is still recognised (#267).
+
 ## 2026-12-14 (audit-triage rejects a malformed list item)
 
 ### Fixed
