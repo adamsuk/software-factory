@@ -6,6 +6,12 @@
 
 - README.md's "How the pieces fit" table gains a Tessel row for `adamsuk/tessel` (private, enrolled 2026-12-13), after the Cue row. Docs only (#707).
 
+## 2026-12-14 (station 06 Artifact definition)
+
+### Added
+
+- `docs/stations/06-artifact.md`: owner, input, output and a definition of done made of checks a person can run, plus which enrolled repos meet it today. Linked from `stations/README.md`. Docs only (#616).
+
 ## 2026-12-14 (offline report of retirable work orders)
 
 ### Added
