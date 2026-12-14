@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-13 (tests run inside the station image)
+## 2026-12-14 (tests run inside the station image)
 
 ### Changed
 
 - `scripts/run-work-order.sh` now runs the work order's `test_command` in the station image (same runtime, image and restricted network as the builder, only the clone mounted, no model credential or GitHub token), so the box and CI share GNU `find` and `date`, jq 1.7+ and python3 with PyYAML. The Containerfile names `coreutils` and `findutils` explicitly. `agents.test_command` in `.github/factory.yml` runs every `scripts/test-*.sh` again. Its `HOME` and `TMPDIR` tmpfs mounts allow exec, because the suites run stub programs they write there (without it 41 of 68 suites failed in the image). New `scripts/test-run-work-order-tests-container.sh`; `scripts/test-station-image-packages.sh` gains a check that the image installs coreutils, findutils, jq, python3 and python3-yaml; no existing assertion changed or removed (#164).
+
+## 2026-12-14 (triage can move an issue from blocked to ready)
+
+### Fixed
+
+- `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
 
 ## 2026-12-13 (attestation metrics script)
 
