@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-14 (watcher window and interval from factory-env.sh)
+
+### Fixed
+
+- `watch.sh` no longer disagrees with itself: `usage` said every 10 minutes, 08:00 to 22:00, while the loop slept 180 seconds inside 07:00 to 24:00. The window, time zone and cycle sleep are now `FACTORY_WATCH_HOURS`, `FACTORY_WATCH_TZ` (new, default `Europe/London`) and `FACTORY_WATCH_SLEEP` (new, default `180`), read once in `scripts/watcher/factory-env.sh` and used by the window check, status text, log lines and `usage`. Documented in `scripts/watcher/README.md`. New case in `scripts/test-watcher-env.sh`, no existing assertion changed. Touches `scripts/watcher/**` (protected), so it needs the maintainer's review (#522).
+
 ## 2026-12-14 (opencode back-end works inside the builder container)
 
 ### Fixed
