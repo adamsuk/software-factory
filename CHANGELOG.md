@@ -6,6 +6,12 @@
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring beyond an hour, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
 
+## 2026-12-14 (production environment named in station 07)
+
+### Changed
+
+- `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
+
 ## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
 
 ### Fixed
