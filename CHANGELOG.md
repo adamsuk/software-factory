@@ -6,6 +6,12 @@
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring beyond an hour, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
 
+## 2026-12-14 (enrol cue)
+
+### Changed
+
+- `adamsuk/cue` joins the default repo list in `scripts/triage-ask.sh` and `scripts/triage-apply-answers.sh` (used when `FACTORY_REPOS` is unset), so a triage answer naming it is applied; both scripts' comments now say "eight-repo default". New cases in `scripts/test-triage-ask.sh` and `scripts/test-triage-apply-answers.sh` cover it (existing tests: one loop list extended, no assertion changed or removed). The README lists cue as a delivery repo. cue gets its own `.github/factory.yml`, `AGENTS.md`, `CHANGELOG.md` and CI in its onboarding PR. Operator follow-up: add `adamsuk/cue` to `FACTORY_REPOS` on the factory host and install the GitHub App on it.
+
 ## 2026-12-14 (in-flight cap counts every open issue)
 
 ### Fixed
