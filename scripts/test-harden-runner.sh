@@ -13,7 +13,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 dir=${WORKFLOWS_DIR:-$here/../.github/workflows}
-pin='step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43'
+pin='step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
 
 tname="startup"
 failed=0
