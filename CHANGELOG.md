@@ -6,6 +6,12 @@
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring beyond an hour, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
 
+## 2026-12-14 (factory TUI snapshot collector)
+
+### Added
+
+- `factory_tui/collect.py`: `snapshot()` builds the TUI model snapshot read-only from watcher state under `$FACTORY_HOME` (heartbeat and status files, budget and ledger, `needs-scott.md` build-fail reasons, log tails), one `gh api graphql` call per repo in `FACTORY_REPOS`, and `scripts/pr-status.sh` for open factory PRs. A missing or unreadable source gives an empty section. `factory_tui/test_collect.py` runs against a fixture state directory and a stub `gh`, and `scripts/test-factory-tui.sh` runs it (#713).
+
 ## 2026-12-14 (station image ShellCheck matches CI)
 
 ### Fixed
