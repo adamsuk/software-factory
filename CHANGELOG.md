@@ -6,6 +6,24 @@
 
 - `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
 
+## 2026-12-13 (reviewer brief matches the watcher's review record)
+
+### Fixed
+
+- `agents/roles/reviewer.md` no longer says `scripts/watcher` skips the four-field review record; it describes what `ir_post_comment` posts. `t_ir_record` now asserts the comment carries the full 40-character head SHA (#653).
+
+## 2026-12-13 (one entry point for agent calls)
+
+### Added
+
+- `scripts/run-agent.sh` runs an agent call for grok, claudecode, opencode or stub through `adapters/<provider>/run.sh`, taking the provider from `--provider` or `FACTORY_PROVIDER`, and exits 2 with a clear message for an unknown one. New cases in `scripts/test-watcher-provider.sh`; existing tests: none changed (#633).
+
+## 2026-12-13 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
 ## 2026-12-13 (serialize audit triage per research-cycle parent)
 
 ### Fixed
