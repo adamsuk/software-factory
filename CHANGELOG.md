@@ -6,6 +6,12 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-14 (watcher window and interval from factory-env.sh)
+
+### Fixed
+
+- `watch.sh` no longer disagrees with itself: `usage` said every 10 minutes, 08:00 to 22:00, while the loop slept 180 seconds inside 07:00 to 24:00. The window, time zone and cycle sleep are now `FACTORY_WATCH_HOURS`, `FACTORY_WATCH_TZ` (new, default `Europe/London`) and `FACTORY_WATCH_SLEEP` (new, default `180`), read once in `scripts/watcher/factory-env.sh` and used by the window check, status text, log lines and `usage`. Documented in `scripts/watcher/README.md`. New case in `scripts/test-watcher-env.sh`, no existing assertion changed. Touches `scripts/watcher/**` (protected), so it needs the maintainer's review (#522).
+
 ## 2026-12-14 (opencode back-end works inside the builder container)
 
 ### Fixed
