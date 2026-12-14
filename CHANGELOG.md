@@ -6,6 +6,12 @@
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
+## 2026-12-13 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-13 (reviewer brief matches the watcher's review record)
 
 ### Fixed
