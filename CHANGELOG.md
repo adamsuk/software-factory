@@ -6,6 +6,12 @@
 
 - `scripts/run-work-order.sh` now runs the work order's `test_command` in the station image (same runtime, image and restricted network as the builder, only the clone mounted, no model credential or GitHub token), so the box and CI share GNU `find` and `date`, jq 1.7+ and python3 with PyYAML. The Containerfile names `coreutils` and `findutils` explicitly. `agents.test_command` in `.github/factory.yml` runs every `scripts/test-*.sh` again. New `scripts/test-run-work-order-tests-container.sh`; existing tests: none changed (#164).
 
+## 2026-12-13 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
 ## 2026-12-13 (serialize audit triage per research-cycle parent)
 
 ### Fixed
