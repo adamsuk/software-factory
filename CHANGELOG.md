@@ -6,6 +6,12 @@
 
 - `scripts/triage-ask.sh` joins the wrapped lines of a `- [ ]` item and judges the full text; counts a short item with a code span plus an observable verb or negation (and a "CHANGELOG entry") as checkable; and honours an approver line `Done-checks: accepted`. `scripts/check-criteria-resolve.sh` resolves globs such as `scripts/test-*.sh` and existing directories such as `scripts/watcher`. New cases in both test suites, no existing assertion changed (#643).
 
+## 2026-12-14 (audit-triage rejects a malformed list item)
+
+### Fixed
+
+- `scripts/audit-triage.sh` now exits 7 with a clear message on an unindented list-like line (`1) Title`, `+ `, `####`) that is not an accepted item start, instead of folding it into the previous candidate's body. New fixture tests in `scripts/test-audit-triage.sh`; existing assertions unchanged (#270).
+
 ## 2026-12-14 (stale flag in pr-status.sh)
 
 ### Added
