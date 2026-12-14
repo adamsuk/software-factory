@@ -41,17 +41,23 @@ case "$cmd" in
     shift || true
     case "$sub" in
       list)
-        repo=""
+        repo="" label="" limit=""
         while [[ $# -gt 0 ]]; do
           case "$1" in
             -R|--repo) repo=$2; shift 2 ;;
+            --label) label=$2; shift 2 ;;
+            --limit) limit=$2; shift 2 ;;
             --json) shift 2 ;;
             *) shift ;;
           esac
         done
         slug=${repo//\//_}
         if [[ -f $GH_ROOT/issues/${slug}.json ]]; then
-          cat "$GH_ROOT/issues/${slug}.json"
+          # --label and --limit are honoured only when given.
+          jq --arg l "$label" --arg n "$limit" '
+            (if $l == "" then . else map(select(any(.labels[]?; .name == $l))) end)
+            | (if $n == "" then . else .[:($n | tonumber)] end)
+          ' "$GH_ROOT/issues/${slug}.json"
         else
           printf '%s\n' '[]'
         fi
@@ -341,6 +347,18 @@ t_cap_only_build() {
   done
 }
 
+# 400 unrelated open issues come first; the in-flight ones are past 300.
+t_beyond_300() {
+  jq -n '[range(1;401) | {number:., state:"OPEN", labels:[{name:"bug"}]}]
+    + [{number:901,state:"OPEN",labels:[{name:"factory:building"}]},
+       {number:902,state:"OPEN",labels:[{name:"factory:review"},{name:"factory:merge"}]}]' \
+    | t_issues acme/software-factory
+  rm -f "$GH_ROOT/issues/acme_gh-factory.json"
+  local got
+  got=$(count_open_in_flight) || fail "count_open_in_flight failed"
+  [[ $got == "2 1 0 1 1" ]] || fail "count got '${got}' want '2 1 0 1 1'"
+}
+
 run_case() {
   local script=$1 name=$2 err out
   err="$work/stderr.txt"
@@ -369,6 +387,7 @@ cases=(
   t_cap_zero_and_unset
   t_steps_still_run
   t_cap_only_build
+  t_beyond_300
 )
 # shellcheck disable=SC2066  # one script, two lanes (#520)
 for script in "$root/scripts/watcher/watch.sh"; do

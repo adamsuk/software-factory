@@ -6,6 +6,12 @@
 
 - A saved independent-review PASS is rewritten before its comment is posted when a CodeRabbit review thread on the current head is unresolved and not outdated, or a CodeRabbit review on that head is COMMENTED or CHANGES_REQUESTED with a substantive body. The verdict becomes FIX when those findings are small and in scope, or ESCALATE when a person is needed or the read fails. The comment lists each finding once, the model's own fix entries stay, and an outdated thread does not by itself block PASS. `merge_gate` and the 3-round fix cap are unchanged. A guard failure rewrites a saved PASS to ESCALATE (or removes it), so `step_merge` never reads it. Resolved and outdated threads are skipped by the comment-page check, and follow-up bot comments in one thread count as one finding. New `scripts/test-ir-open-coderabbit-v2.sh` (#451).
 
+## 2026-12-14 (in-flight cap counts every open issue)
+
+### Fixed
+
+- The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
+
 ## 2026-12-14 (watcher window and interval from factory-env.sh)
 
 ### Fixed
