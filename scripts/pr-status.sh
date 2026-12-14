@@ -85,6 +85,13 @@
 # github-actions, dependabot, and software-factory-line do not count as a
 # human look.
 #
+# Stale flag: an open pull request (draft or not) whose latest activity,
+# the later of its head commit's committedDate and its most recent review's
+# submittedAt, is strictly more than 7 days before the clock above prints
+# stale=<whole days idle> before verdict=. Exactly 7 days is not stale. The
+# verdict is unchanged: stale is a hygiene flag. When the commit date can't
+# be read, nothing is printed (unknown is never stale).
+#
 # tier is advisory ordering only. It never merges, never labels
 # factory:merge, and never skips review. A person still approves every
 # pull request. The tier is computed from the factory's own checkout of
@@ -206,6 +213,8 @@ review_wait_query='query reviewWait($owner: String!, $name: String!, $number: In
     pullRequest(number: $number) {
       isDraft
       createdAt
+      commits(last: 1) { nodes { commit { committedDate } } }
+      lastReview: reviews(last: 1) { nodes { submittedAt } }
       reviews(first: 100) {
         pageInfo { hasNextPage endCursor }
         nodes { author { login __typename } }
@@ -966,6 +975,32 @@ def review_wait_for(directory, idx, number, checks_state, now, threshold):
     return review_wait_annotation(pr, reviews, comments, checks_state, now, threshold)
 
 
+def stale_days(directory, idx, number, now):
+    """Whole days idle when over 7 days since the last commit or review."""
+    path = os.path.join(directory, f"{idx}.{number}.wait.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    pr = (data.get("data") or {}).get("repository", {}).get("pullRequest")
+    if not isinstance(pr, dict):
+        return None
+    stamps = []
+    for node in connection_nodes(data, "commits"):
+        stamps.append(parse_instant((node.get("commit") or {}).get("committedDate")))
+    if not stamps or stamps[-1] is None:
+        return None
+    for node in connection_nodes(data, "lastReview"):
+        stamps.append(parse_instant(node.get("submittedAt")))
+    latest = max(s for s in stamps if s is not None)
+    if latest > now:
+        return None
+    idle = seconds_between(latest, now)
+    if idle > Decimal(7 * 86400):
+        return int(idle // Decimal(86400))
+    return None
+
+
 def parse_clock(value):
     if not value:
         return datetime.now(timezone.utc)
@@ -1013,10 +1048,12 @@ for repo, number, head, author, idx, reviews_extra, threads_extra in rows:
     waiting_field = ""
     if waiting_text is not None:
         waiting_field = f" waiting={waiting_text}"
+    stale = stale_days(tmp, idx, number, now)
+    stale_field = "" if stale is None else f" stale={stale}"
     line = (
         f"{repo}#{number} author={author} head={head[:7]} "
         f"checks={checks_field} reviews={review_str} threads={unresolved}"
-        f"{waiting_field} verdict={verdict_text}"
+        f"{waiting_field}{stale_field} verdict={verdict_text}"
     )
     print(line)
 PY
