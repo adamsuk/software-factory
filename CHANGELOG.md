@@ -6,6 +6,12 @@
 
 - `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pinned `46b06cea07f9e64621fdf066ba77ac6915163d43`) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
 
+## 2026-12-14 (station 06 Artifact definition)
+
+### Added
+
+- `docs/stations/06-artifact.md`: owner, input, output and a definition of done made of checks a person can run, plus which enrolled repos meet it today. Linked from `stations/README.md`. Docs only (#616).
+
 ## 2026-12-14 (offline report of retirable work orders)
 
 ### Added
