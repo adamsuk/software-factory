@@ -6,6 +6,12 @@
 
 - The builder prompt written by `scripts/run-work-order.sh` now tells the builder to run the repo's lint command (the leading linter part of `test_command`, here the `shellcheck ...` part) before committing and fix what it reports. When the test command then fails at that lint part, the wrapper gives the builder one in-run retry with the findings; a second lint failure, or any failure outside the lint part, still stops the run at exit 5. New full-run cases in `scripts/test-run-work-order.sh` with a fake builder; existing tests: none changed (#611). Follow-up for a person: `agents/grok-build.md` is protected and could mention the lint step.
 
+## 2026-12-13 (one entry point for agent calls)
+
+### Added
+
+- `scripts/run-agent.sh` runs an agent call for grok, claudecode, opencode or stub through `adapters/<provider>/run.sh`, taking the provider from `--provider` or `FACTORY_PROVIDER`, and exits 2 with a clear message for an unknown one. New cases in `scripts/test-watcher-provider.sh`; existing tests: none changed (#633).
+
 ## 2026-12-13 (release source archives are attested)
 
 ### Added
