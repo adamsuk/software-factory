@@ -613,4 +613,32 @@ got=$(lane_steps main 1 | tr '\n' ' ')
 [[ $got != *"step_build"* ]] || fail "main lane ran step_build with the build lock held: [$got]"
 pass
 
+tname="usage, status text and window check share one configured window and interval"
+(
+  export FACTORY_WATCH_HOURS=09-17 FACTORY_WATCH_TZ=America/New_York FACTORY_WATCH_SLEEP=240
+  # shellcheck source=/dev/null
+  source "$watch/watch.sh"
+  u=$(usage)
+  [[ $u == *"every 240 seconds"* && $u == *"09:00-17:00 America/New_York"* ]] || fail "usage: [$u]"
+  [[ $u != *"08:00"* && $u != *"10 minutes"* ]] || fail "usage keeps stale text: [$u]"
+  # shellcheck disable=SC2016 # literal source text
+  grep -q 'sleep "$(factory_watch_sleep)"' "$watch/watch.sh" || fail "loop does not use the configured sleep"
+  ! grep -Eq 'sleep 180 \|\|' "$watch/watch.sh" || fail "watch.sh hardcodes the cycle sleep"
+  # shellcheck disable=SC2317,SC2329
+  factory_london_hour() { echo 9; }
+  factory_in_hours || fail "09 should be inside 09-17"
+  # shellcheck disable=SC2317,SC2329
+  factory_london_hour() { echo 17; }
+  ! factory_in_hours || fail "17 should be outside 09-17"
+  [[ $(factory_watch_label) == "09:00-17:00" ]] || fail "label"
+  [[ $(TZ=UTC; factory_watch_tz) == America/New_York ]] || fail "tz"
+)
+(
+  unset FACTORY_WATCH_HOURS FACTORY_WATCH_TZ FACTORY_WATCH_SLEEP
+  # shellcheck source=/dev/null
+  source "$watch/factory-env.sh"
+  assert_eq "$(factory_watch_label) $(factory_watch_tz) $(factory_watch_sleep)" "07:00-24:00 Europe/London 180"
+)
+pass
+
 echo "ok  watcher env tests"
