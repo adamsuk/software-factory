@@ -20,3 +20,11 @@ step=$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$cf" | grep -v '^[[:space:]]*#' \
 echo "$step" | grep -E -q '(^|[[:space:]])ripgrep([[:space:]]|$)' \
   || fail "ripgrep is not in the station apt-get install step"
 echo "ok: station image installs ripgrep"
+
+# #164: the test container needs GNU find and date, jq 1.7+ (trixie's apt jq is
+# 1.7.1) and python3 with PyYAML, so the suites behave as they do in CI.
+for pkg in coreutils findutils jq python3 python3-yaml; do
+  echo "$step" | grep -E -q "(^|[[:space:]])${pkg}([[:space:]]|$)" \
+    || fail "$pkg is not in the station apt-get install step"
+done
+echo "ok: station image installs coreutils, findutils, jq, python3 and python3-yaml"
