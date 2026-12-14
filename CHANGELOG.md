@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-14 (in-flight cap counts every open issue)
+
+### Fixed
+
+- The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
+
 ## 2026-12-14 (watcher window and interval from factory-env.sh)
 
 ### Fixed
