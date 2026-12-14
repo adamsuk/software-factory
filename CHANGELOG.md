@@ -29,11 +29,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The watcher's `checks_report` counted every run in `statusCheckRollup`, so a superseded failure (a re-run) kept a green PR at "CI failing". It now keeps only the latest run per check (check runs by `name`, status contexts by `context`, latest by `completedAt`/`startedAt`) before counting ok, pending and bad. New `scripts/test-checks-report.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#624).
 
-## 2026-12-08 (watcher conflict call site on the provider seam)
+## 2026-12-14 (watcher conflict call site on the provider seam)
 
 ### Changed
 
 - The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) now runs the adapter for `FACTORY_PROVIDER` instead of always calling grok (#406, part of #400). Its cwd is a target-repo checkout, so, like `review`, the adapter is looked up in the home-repo clone and the checkout is passed as `--workdir`. The role is `builder`, like `fix` (#617). Sandbox and deny rules are the same for every provider, and `conflict` still gets no `GH_TOKEN`. With `FACTORY_PROVIDER` unset or `grok` the grok command line is unchanged. New cases in `scripts/test-watcher-provider.sh`; existing assertions: none changed. `watch.new.sh` has no conflict call site and is untouched.
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
