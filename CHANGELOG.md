@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-14 (opencode back-end works inside the builder container)
+
+### Fixed
+
+- `run_opencode_builder` in `scripts/run-work-order.sh` mounts its prompt file (`$dir.opencode-prompt.txt`, a sibling of the clone) read-only into the container with `add_container_ro_file`, and runs the image's own `opencode` by name instead of the host-resolved path, as #576 did for claude. New case in `scripts/test-run-work-order-llm.sh` (#577).
+
 ## 2026-12-14 (factory TUI snapshot collector)
 
 ### Added
