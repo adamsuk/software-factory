@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a pull request changes or removes an existing assertion in a test
-# script. Adding tests is fine; weakening one is not (AGENTS.md section 5).
+# script, or adds a skip (early exit 0, commented-out case) to one. Adding tests is fine; weakening one is not (AGENTS.md section 5).
 #
 # Usage: scripts/check-test-assertions.sh [--base REF] [--head REF] [--label-present yes|no]
 #
@@ -75,6 +75,28 @@ for f in "${changed[@]}"; do
     echo "--- $f: existing assertion(s) changed or removed ---"
     printf '%s\n' "$removed" | sed 's/^/    /'
   fi
+  # Skips: only meaningful for a test that already existed on the base; a
+  # wholly new test script may contain anything.
+  if git cat-file -e "$merge_base:$f" 2>/dev/null; then
+    added=$(printf '%s\n' "$diff_raw" | grep -E '^\+' | grep -vE '^\+\+\+' | sed 's/^+//' || true)
+    removed_all=$(printf '%s\n' "$diff_raw" | grep -E '^-' | grep -vE '^---' | sed 's/^-//' || true)
+    skips=$(printf '%s\n' "$added" \
+      | grep -E '^[[:space:]]*(exit[[:space:]]+0|return[[:space:]]+0|if[[:space:]]+false\b)[[:space:]]*(;|$|#)' || true)
+    # A commented-out test case: an added "# <code>" whose code was removed.
+    commented=""
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[[:space:]]*#[[:space:]]?(.*[^[:space:]].*)$ ]] || continue
+      code="${BASH_REMATCH[1]}"
+      if printf '%s\n' "$removed_all" | sed -E 's/^[[:space:]]+//' | grep -qxF -- "$code"; then
+        commented+="$line"$'\n'
+      fi
+    done <<< "$added"
+    if [[ -n "$skips" || -n "$commented" ]]; then
+      offending+=("$f")
+      echo "--- $f: skip added to an existing test ---"
+      printf '%s\n%s' "$skips" "$commented" | grep -v '^$' | sed 's/^/    /' || true
+    fi
+  fi
 done
 
 if [[ "${#offending[@]}" -eq 0 ]]; then
@@ -90,7 +112,7 @@ fi
 
 cat >&2 << EOF
 
-An existing test assertion was changed or removed in: ${offending[*]}
+An existing test assertion was changed or removed, or a skip was added, in: ${offending[*]}
 
 Under AGENTS.md section 5 that needs a person, not an agent. Adding tests, and
 adding fixture or test data without touching an existing assertion, is fine.
