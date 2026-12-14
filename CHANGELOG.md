@@ -6,6 +6,12 @@
 
 - `scripts/run-work-order.sh` now runs the work order's `test_command` in the station image (same runtime, image and restricted network as the builder, only the clone mounted, no model credential or GitHub token), so the box and CI share GNU `find` and `date`, jq 1.7+ and python3 with PyYAML. The Containerfile names `coreutils` and `findutils` explicitly. `agents.test_command` in `.github/factory.yml` runs every `scripts/test-*.sh` again. New `scripts/test-run-work-order-tests-container.sh`; existing tests: none changed (#164).
 
+## 2026-12-13 (one entry point for agent calls)
+
+### Added
+
+- `scripts/run-agent.sh` runs an agent call for grok, claudecode, opencode or stub through `adapters/<provider>/run.sh`, taking the provider from `--provider` or `FACTORY_PROVIDER`, and exits 2 with a clear message for an unknown one. New cases in `scripts/test-watcher-provider.sh`; existing tests: none changed (#633).
+
 ## 2026-12-13 (release source archives are attested)
 
 ### Added
