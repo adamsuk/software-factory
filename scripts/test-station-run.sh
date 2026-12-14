@@ -133,8 +133,17 @@ tname="the sandbox is cleaned up"
 pass
 
 # --- read-only is the default, not an opt-in (CodeRabbit, PR #143) ----------
+# Writable stations clone this repo's origin (#573). Offline: the clone source is
+# a local fixture, never GitHub.
+xr_base=$work/xr; mkdir -p "$xr_base/acme/software-factory"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
+git init -q -b main "$xr_base/acme/software-factory"
+git -C "$xr_base/acme/software-factory" -c user.email=t@e.com -c user.name=t \
+  commit -q --allow-empty -m base
 run_plain() {
   PATH="$BIN:$PATH" FACTORY_PROVIDER=opencode FAKE_OUT="$OUT" \
+    FACTORY_SELF_REPO=acme/software-factory FACTORY_CLONE_BASE="$xr_base" \
     bash "$root_dir/scripts/station-run.sh" "$@" 2>&1
 }
 
@@ -175,7 +184,8 @@ SAFE
 chmod +x "$BIN/opencode"
 run_plain foreman /dev/null > /dev/null
 cwd=$(grep '^cwd=' "$OUT" | cut -d= -f2-)
-[[ "$cwd" == "$root_dir" ]] || fail "foreman must run in the repo to write agents/work-orders/, ran in $cwd"
+[[ "$cwd" != "$root_dir" ]] || fail "foreman must run in a fresh clone, not the live checkout, ran in $cwd"
+rm -rf "$(dirname "$cwd")"
 pass
 
 tname="--writable opts out deliberately"
@@ -195,7 +205,8 @@ rm -f "$OUT"
 before=$(cksum < "$root_dir/scripts/station-run.sh")
 run_plain --writable reviewer /dev/null > /dev/null
 cwd=$(grep '^cwd=' "$OUT" | cut -d= -f2-)
-[[ "$cwd" == "$root_dir" ]] || fail "--writable should run in the repo, ran in $cwd"
+[[ "$cwd" != "$root_dir" ]] || fail "--writable should run in a fresh clone, ran in $cwd"
+rm -rf "$(dirname "$cwd")"
 [[ "$(cksum < "$root_dir/scripts/station-run.sh")" == "$before" ]] \
   || fail "the --writable case modified a tracked file"
 pass
@@ -281,11 +292,13 @@ git -C "$cwd" -c user.email=t@e.com -c user.name=t commit -q --allow-empty -m wo
 rm -rf "$(dirname "$cwd")"
 pass
 
-tname="a work order naming this repo still runs in place"
+tname="a work order naming this repo runs in a fresh clone of it"
 mkwo acme/software-factory self
 rm -f "$OUT"
 run_xr self > /dev/null
-[[ "$(grep '^cwd=' "$OUT" | cut -d= -f2-)" == "$root_dir" ]] || fail "did not run in place"
+cwd=$(grep '^cwd=' "$OUT" | cut -d= -f2-)
+[[ "$cwd" != "$root_dir"* ]] || fail "ran in place: $cwd"
+rm -rf "$(dirname "$cwd")"
 pass
 
 tname="an exported GIT_DIR cannot flip a cross-repo run to in place"
@@ -302,6 +315,52 @@ cwd=$(grep '^cwd=' "$OUT" | cut -d= -f2-)
 [[ "$cwd" != "$root_dir"* && "$cwd" != "$xr_probe"* ]] || fail "ran in place: $cwd"
 [[ "$msg" == *"writable clone of acme/widgets at $cwd"* ]] || fail "no clone notice: $msg"
 [[ "$(tree_sum)" == "$before" ]] || fail "this repo's working tree changed"
+pass
+
+# --- writable stations never touch the live checkout (#573) -----------------
+tname="a writable foreman and a same-repo builder work in a fresh clone"
+live=$work/live
+git clone -q "$xr_base/acme/software-factory" "$live"
+for p in scripts adapters agents stations; do cp -R "$root_dir/$p" "$live/$p"; done
+cp "$root_dir/AGENTS.md" "$live/AGENTS.md"
+git -C "$live" add -A
+git -C "$live" -c user.email=t@e.com -c user.name=t commit -q -m live
+git -C "$live" checkout -q -b operator-work
+echo mine > "$live/untracked-operator-file"
+live_state() { git -C "$live" rev-parse --abbrev-ref HEAD; git -C "$live" rev-parse HEAD; git -C "$live" status --porcelain; }
+cat > "$BIN/opencode" << 'SAFE'
+#!/usr/bin/env bash
+if [[ "$*" == *--help* ]]; then printf '%s\n' "--auto --title --file"; exit 0; fi
+{
+  echo "cwd=$PWD"
+  echo "untracked=$([[ -e untracked-operator-file ]] && echo yes || echo no)"
+  echo "push=$(git remote get-url --push origin 2>&1)"
+  git branch --show-current
+} > "$FAKE_OUT"
+exit 0
+SAFE
+chmod +x "$BIN/opencode"
+mkwo acme/software-factory live
+before=$(live_state)
+for r in foreman builder; do
+  rm -f "$OUT"
+  wo_args=(); [[ "$r" == builder ]] && wo_args=(--work-order "$work/wo-live.md")
+  PATH="$BIN:$PATH" FACTORY_PROVIDER=opencode FAKE_OUT="$OUT" FAKE_RUNTIME_LOG="$RUNTIME_LOG" \
+    FACTORY_SELF_REPO=acme/software-factory FACTORY_CLONE_BASE="$xr_base" \
+    bash "$live/scripts/station-run.sh" "${wo_args[@]}" "$r" /dev/null > "$work/live.out" 2>&1 \
+    || fail "$r run failed: $(tail -5 "$work/live.out")"
+  cwd=$(grep '^cwd=' "$OUT" | cut -d= -f2-)
+  [[ -n "$cwd" && "$cwd" != "$live" && "$cwd" != "$live"/* ]] || fail "$r ran in the live checkout: $cwd"
+  [[ -d "$cwd/.git" ]] || fail "$r workdir is not a clone: $cwd"
+  grep -qx "untracked=no" "$OUT" || fail "$r clone holds the operator's untracked file"
+  grep -qx "push=$xr_base/acme/software-factory" "$OUT" || fail "$r push URL is not the real remote: $(grep ^push= "$OUT")"
+  grep -qx "main" "$OUT" || fail "$r clone is not on the default branch"
+  [[ "$(live_state)" == "$before" ]] || fail "$r changed the live checkout"
+  if grep -qF -- "--volume $live:" "$RUNTIME_LOG"; then
+    fail "$r mounted the live checkout"
+  fi
+  rm -rf "$(dirname "$cwd")"
+done
 pass
 
 echo "all station-run read-only tests passed"
@@ -448,11 +507,13 @@ cwd=$(grep '^cwd=' "$OUT" | cut -d= -f2-)
   || fail "expected exactly the snapshot and the bundle read-only: $argv"
 pass
 
-tname="a writing station gets the real checkout"
+tname="a writing station gets a fresh clone, not the real checkout (#573)"
 rm -f "$OUT"; : > "$RUNTIME_LOG"
-run_c foreman /dev/null > /dev/null
+FACTORY_SELF_REPO=acme/software-factory FACTORY_CLONE_BASE="$xr_base" run_c foreman /dev/null > /dev/null
 argv=" $(last_run) "
-[[ "$argv" == *" --volume $root_dir:$root_dir "* ]] || fail "the foreman's container does not mount the checkout"
+[[ "$argv" != *" $root_dir:"* && "$argv" != *"=$root_dir "* ]] || fail "the foreman's container mounts the checkout: $argv"
+[[ "$argv" == *" --volume /"*"/station-xr-"*"/repo:"*"/station-xr-"*"/repo "* ]] || fail "the foreman's container does not mount its clone: $argv"
+rm -rf "$(dirname "$(grep '^cwd=' "$OUT" | cut -d= -f2-)")"
 pass
 
 expect_9() { # label, then the environment for the run

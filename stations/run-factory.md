@@ -205,6 +205,15 @@ This writes the work order to `agents/work-orders/<owner>_<repo>-<issue>.md`
 in **this** repo, builds the target repo, and opens the pull request
 (setting `factory:gate`). Report the PR link once it's up.
 
+**Where a writable station works (#573).** The foreman and the builder never
+run in your live checkout. `scripts/station-run.sh` gives each a fresh clone
+from `origin`'s default branch (under `/tmp/station-xr-*`) with a real push URL,
+and that clone is the only thing mounted read-write into the station
+container. The work order is therefore written, committed and pushed from the
+clone, not from this checkout; the clone's path is the last stdout line,
+`station-run: writable-clone-path <path>`, and you remove it when done. Your
+checkout's branch, HEAD and untracked files are untouched.
+
 **Known gap, mainly on `claudecode`/`opencode`: the work-order paperwork
 sometimes doesn't land** (see Step 0's provider note for why). Check for it
 after the run regardless of provider — cheap to check, expensive to assume:
