@@ -30,3 +30,10 @@ echo "ok: ordinary paths not protected"
 out=$(nul_join 'agents/roles/révision.md' | "$check")
 [[ "$out" == "agents/roles/révision.md" ]] || fail "non-ASCII protected path not reported, got: $out"
 echo "ok: a non-ASCII protected path is still reported"
+
+for p in scripts/watcher/watch.sh scripts/watcher-preflight.sh \
+  scripts/build-station-image.sh containers/station/Dockerfile; do
+  out=$(nul_join "$p" README.md | "$check")
+  [[ "$out" == "$p" ]] || fail "$p not reported as protected, got: $out"
+done
+echo "ok: watcher and container code paths are protected"

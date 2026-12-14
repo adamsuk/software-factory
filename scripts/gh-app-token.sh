@@ -19,7 +19,9 @@
 # slug as a comment login unless an installation token was applied.
 #
 # The token is cached outside this repository, mode 0600, and reused until
-# five minutes before expires_at. The private key, the JWT, and the token
+# FACTORY_GH_TOKEN_MIN_TTL seconds (default 300, a non-negative integer)
+# before expires_at. A caller that needs a longer-lived token raises it; a
+# cached token with less than that left is replaced by a fresh one. The private key, the JWT, and the token
 # are never written to stdout or stderr.
 #
 # If any of the three values is missing, or the key file is not a readable
@@ -111,7 +113,14 @@ slug_ok() {
   [[ ${1:-} =~ $slug_re ]]
 }
 
-# Print a cached token when it is still more than five minutes from expiry.
+# Minimum remaining lifetime, in seconds, a cached token must have to be reused.
+min_ttl=${FACTORY_GH_TOKEN_MIN_TTL:-300}
+if [[ ! $min_ttl =~ ^[0-9]{1,6}$ ]]; then
+  warn "FACTORY_GH_TOKEN_MIN_TTL is not a number of seconds; using 300"
+  min_ttl=300
+fi
+
+# Print a cached token when it still has more than min_ttl seconds left.
 read_cached_token() {
   local file=$1 inst=$2 mode exp cached_inst cached_token now
   [[ -f $file ]] || return 1
@@ -125,7 +134,7 @@ read_cached_token() {
   # Unquoted so the variable is a regex, not a literal string.
   [[ $cached_token =~ $token_re ]] || return 1
   now=$(now_epoch) || return 1
-  if (( now < exp - 300 )); then
+  if (( now < exp - min_ttl )); then
     printf '%s\n' "$cached_token"
     return 0
   fi
