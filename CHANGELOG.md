@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14 (stale flag in pr-status.sh)
+
+### Added
+
+- `scripts/pr-status.sh` prints `stale=<days>` before `verdict=` for an open pull request whose latest commit and latest review are both more than 7 days old. The verdict is unchanged. New cases in `scripts/test-pr-status.sh`; no existing assertion changed (#534).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
