@@ -6,6 +6,12 @@
 
 - `scripts/triage-ask.sh` joins the wrapped lines of a `- [ ]` item and judges the full text; counts a short item with a code span plus an observable verb or negation (and a "CHANGELOG entry") as checkable; and honours an approver line `Done-checks: accepted`. `scripts/check-criteria-resolve.sh` resolves globs such as `scripts/test-*.sh` and existing directories such as `scripts/watcher`. New cases in both test suites, no existing assertion changed (#643).
 
+## 2026-12-13 (one entry point for agent calls)
+
+### Added
+
+- `scripts/run-agent.sh` runs an agent call for grok, claudecode, opencode or stub through `adapters/<provider>/run.sh`, taking the provider from `--provider` or `FACTORY_PROVIDER`, and exits 2 with a clear message for an unknown one. New cases in `scripts/test-watcher-provider.sh`; existing tests: none changed (#633).
+
 ## 2026-12-13 (release source archives are attested)
 
 ### Added
