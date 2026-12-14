@@ -348,6 +348,47 @@ printf '%s\n' "$expires_epoch" > "$tmpdir/now"
 bash "$helper" >"$out" 2>"$err"
 [[ $(curl_count) == 3 ]] || fail "invocation at expires_at did not call the token endpoint"
 
+# --- minimum remaining lifetime (#687) -----------------------------------------
+
+tname="min-ttl-replaces-short-cache"
+rm -rf "$XDG_CACHE_HOME/software-factory"
+printf '0\n' > "$tmpdir/calls/count"
+printf '%s\n' "$((expires_epoch - 3600))" > "$tmpdir/now"
+printf '%s\n' "ghs_firsttoken" > "$tmpdir/token"
+printf '%s\n' "ghs_secondtoken" > "$tmpdir/token.next"
+bash "$helper" >"$out" 2>"$err"
+[[ $(curl_count) == 1 ]] || fail "setup mint did not call curl"
+# 1000 s left: reused at the default 300, replaced when 3000 s is asked for.
+printf '%s\n' "$((expires_epoch - 1000))" > "$tmpdir/now"
+bash "$helper" >"$out" 2>"$err"
+[[ $(curl_count) == 1 ]] || fail "default min ttl minted with 1000 s left"
+[[ $(tr -d '\n' < "$out") == "ghs_firsttoken" ]] || fail "default min ttl did not reuse the cache"
+FACTORY_GH_TOKEN_MIN_TTL=3000 bash "$helper" >"$out" 2>"$err"
+[[ $(curl_count) == 2 ]] || fail "min ttl 3000 did not mint with 1000 s left"
+[[ $(tr -d '\n' < "$out") == "ghs_secondtoken" ]] || fail "min ttl 3000 did not return the new token"
+[[ ! -s $err ]] || fail "min ttl mint wrote to stderr"
+
+tname="min-ttl-reuses-long-cache"
+# Cached token has 3500 s left: more than 3000, so it is reused.
+printf '%s\n' "$((expires_epoch - 3500))" > "$tmpdir/now"
+FACTORY_GH_TOKEN_MIN_TTL=3000 bash "$helper" >"$out" 2>"$err"
+[[ $(curl_count) == 2 ]] || fail "min ttl 3000 minted with 3500 s left"
+[[ $(tr -d '\n' < "$out") == "ghs_secondtoken" ]] || fail "min ttl 3000 did not reuse the cache"
+
+tname="min-ttl-invalid"
+printf '%s\n' "$((expires_epoch - 1000))" > "$tmpdir/now"
+FACTORY_GH_TOKEN_MIN_TTL=soon bash "$helper" >"$out" 2>"$err"
+[[ $(curl_count) == 2 ]] || fail "invalid min ttl minted instead of using 300"
+grep -i -q 'warning' "$err" || fail "invalid min ttl gave no warning"
+# Restore the state the next sections expect: a spent cache and clock past expiry.
+printf '%s\n' "$expires_epoch" > "$tmpdir/now"
+
+tname="watcher-token-refresh"
+grep -F -q 'apply_factory_gh_app_token 3000' "$root/scripts/watcher/watch.sh" \
+  || fail "watch.sh does not ask for 3000 s at cycle start"
+grep -F -q 'stage step_merge' "$root/scripts/watcher/watch.sh" \
+  || fail "watch.sh does not refresh before lane stages"
+
 # --- missing configuration --------------------------------------------------
 
 run_unset() {

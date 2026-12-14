@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-12-13 (reviewer brief matches the watcher's review record)
+
+### Fixed
+
+- `agents/roles/reviewer.md` no longer says `scripts/watcher` skips the four-field review record; it describes what `ir_post_comment` posts. `t_ir_record` now asserts the comment carries the full 40-character head SHA (#653).
+
+## 2026-12-13 (one entry point for agent calls)
+
+### Added
+
+- `scripts/run-agent.sh` runs an agent call for grok, claudecode, opencode or stub through `adapters/<provider>/run.sh`, taking the provider from `--provider` or `FACTORY_PROVIDER`, and exits 2 with a clear message for an unknown one. New cases in `scripts/test-watcher-provider.sh`; existing tests: none changed (#633).
+
+## 2026-12-13 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
+## 2026-12-13 (serialize audit triage per research-cycle parent)
+
+### Fixed
+
+- Two sub-issues of one research-cycle parent closing close together can no longer both triage and close that parent. The `triage` job in `.github/workflows/line-audit.yml` now runs in a per-parent concurrency group, and `scripts/audit-triage.sh` backs off (exit 0, no writes) when the parent is already closed. New cases in `scripts/test-audit-triage.sh`; none changed (#266).
+
+## 2026-12-13 (watcher token cannot expire mid-cycle)
+
+### Fixed
+
+- `scripts/gh-app-token.sh` takes `FACTORY_GH_TOKEN_MIN_TTL` (seconds, default 300) and mints a fresh token when the cached one has less left. `scripts/watcher/watch.sh` asks for 3000 s at cycle start and refreshes with 900 s before each lane stage, so a 40 to 45 minute cycle no longer ends in HTTP 401. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#687).
+
+## 2026-12-13 (protect watcher and container code)
+
+### Changed
+
+- AGENTS.md §5 and `scripts/protected-paths.sh` now protect `scripts/watcher/**`, `scripts/watcher-preflight.sh`, `scripts/build-station-image.sh` and `containers/**`, so a PR touching them goes to the maintainer. New cases in `scripts/test-protected-paths.sh`, no existing assertion changed (#585).
+
 ## 2026-12-13 (grok builder container honours the grok settings)
 
 ### Fixed
@@ -44,6 +80,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `containers/station/Containerfile` now installs `ripgrep`, so opencode's `grep` and `glob` tools work inside a station. New offline `scripts/test-station-image-packages.sh` fails if it is dropped (#632).
+
+## 2026-12-10 (Ollama egress docs for shell-started watchers)
+
+### Changed
+
+- `adapters/README.md` ("Local models (Ollama)"): `FACTORY_EGRESS_ALLOW_EXTRA` is read only by `containers/watcher/dind-setup.sh` (the Compose watcher). Added the steps for a shell-started watcher, which uses the Quadlet proxy: add the host to `containers/egress-proxy/allowlist.txt` (baked into the image), rebuild, restart `factory-egress-proxy.service` (#631).
 
 ## 2026-12-10 (watcher records a red check before it starts a fix)
 
@@ -646,7 +688,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Rollback runbook for a GitHub Pages deployment and a Cloudflare Worker:
   `docs/runbooks/rollback-pages-and-workers.md` (#309).
-
 
 ## 2026-11-09 (pull request size labels)
 
