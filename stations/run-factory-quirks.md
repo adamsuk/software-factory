@@ -131,6 +131,9 @@ independent review verdict, not from CodeRabbit's own check state.
   exception is `agents/work-orders/**` — generated work orders are
   bookkeeping, not instruction, so they're **not** protected.
   `agents/roles/**` and `agents/grok-build.md` stay protected.
+- Watcher and container code: `scripts/watcher/**`,
+  `scripts/watcher-preflight.sh`, `scripts/build-station-image.sh`,
+  `containers/**`.
 
 `scripts/protected-paths.sh` is the deterministic check this repo already
 has for this — pipe a PR's changed-paths list through it rather than
