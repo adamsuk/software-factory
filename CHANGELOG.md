@@ -6,6 +6,12 @@
 
 - The planner prompt in `scripts/watcher/watch.sh` now asks for `Size: S|M` and checkable `- [ ]` done-checks on every child issue. `agents/roles/intake.md` tells intake to propose missing Size and done-checks in the issue body (marked `<!-- factory:proposal -->`) before asking. `scripts/triage-ask.sh` documents that App-written body fields count; Size L and targets outside `FACTORY_REPOS` are still refused. New cases in `scripts/test-triage-ask.sh` and new `scripts/test-watch-plan-fields.sh`; existing tests: none changed (#618).
 
+## 2026-12-14 (factory TUI snapshot collector)
+
+### Added
+
+- `factory_tui/collect.py`: `snapshot()` builds the TUI model snapshot read-only from watcher state under `$FACTORY_HOME` (heartbeat and status files, budget and ledger, `needs-scott.md` build-fail reasons, log tails), one `gh api graphql` call per repo in `FACTORY_REPOS`, and `scripts/pr-status.sh` for open factory PRs. A missing or unreadable source gives an empty section. `factory_tui/test_collect.py` runs against a fixture state directory and a stub `gh`, and `scripts/test-factory-tui.sh` runs it (#713).
+
 ## 2026-12-14 (station image ShellCheck matches CI)
 
 ### Fixed
