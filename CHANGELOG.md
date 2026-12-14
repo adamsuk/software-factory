@@ -6,6 +6,12 @@
 
 - `scripts/check-test-assertions.sh` now also fails when a PR adds a skip (an early `exit 0`, `if false`, or a commented-out test case) to an existing `scripts/test-*.sh`, unless `approved-test-change` is present. New test scripts are unaffected. Fixtures added to `scripts/test-check-test-assertions.sh` (#651).
 
+## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
+
+### Fixed
+
+- `scripts/audit-triage.sh` marks its issue comments per parent and candidate, so a second candidate matching the same open issue is no longer dropped. Re-runs still do not double-post, and the old parent-only marker is still recognised (#267).
+
 ## 2026-12-14 (audit-triage rejects a malformed list item)
 
 ### Fixed
