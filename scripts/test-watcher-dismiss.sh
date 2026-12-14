@@ -840,6 +840,10 @@ t_ir_record() {
     grep -F -q -- "$want" <<< "$body" || fail "comment lacks: $want"
   done
   grep -F -q -- "Behaviour nobody asked for:** none" <<< "$body" || fail "unasked behaviour not rendered as none"
+  # The record names the full 40-hex-character head SHA it reviewed.
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "test head sha is not 40 hex characters"
+  grep -E -q -- "Head: \`[0-9a-f]{40}\`" <<< "$body" || fail "comment lacks a 40-hex head sha"
+  grep -F -q -- "Head: \`$sha\`" <<< "$body" || fail "comment does not name the head under review"
   grep -E -q -i 'ghp_|gho_|ghs_|github_pat_|xai-|sk-[A-Za-z0-9]|BEGIN [A-Z ]*PRIVATE KEY|token=' <<< "$body" && fail "comment looks like it carries a secret"
   # A result saved by an older watcher has no record fields: the comment still posts.
   sha=fedcba9876543210fedcba9876543210fedcba98

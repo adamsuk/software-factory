@@ -6267,8 +6267,13 @@ use_app_bot_login() {
 # When a token is applied, independent-review matching uses <slug>[bot]
 # even if the host preset FACTORY_LOGIN. That preset applies only when no
 # token is applied.
+# Optional $1: minimum remaining token lifetime in seconds
+# (FACTORY_GH_TOKEN_MIN_TTL for the helper). Cycle start asks for 3000 so a
+# 40 to 45 minute cycle never outlives the token. Every other call, and the
+# refresh before each lane stage, asks for 900, so no stage starts with under
+# 15 minutes left.
 apply_factory_gh_app_token() {
-  local helper token script_dir candidate resolved
+  local helper token script_dir candidate resolved min_ttl=${1:-900}
   # Flat live copy: beside this script. Repo tree: scripts/gh-app-token.sh.
   script_dir=$(dirname "${BASH_SOURCE[0]}")
   helper=""
@@ -6283,7 +6288,7 @@ apply_factory_gh_app_token() {
   done
   token=""
   if [[ -n $helper && -f $helper ]]; then
-    token=$(bash "$helper") || token=""
+    token=$(FACTORY_GH_TOKEN_MIN_TTL="$min_ttl" bash "$helper") || token=""
   else
     printf 'gh-app-token: warning: token helper is missing; keeping the current gh login\n' >&2
   fi
@@ -6307,13 +6312,19 @@ apply_factory_gh_app_token() {
   fi
 }
 
+# Refresh the bot token, then run one lane stage (#687).
+stage() {
+  apply_factory_gh_app_token 900
+  "$@"
+}
+
 cycle() {
   # Installation tokens cannot call GET /user. Capture the station login
   # first, then apply the token. When a token is applied, comment matching
   # uses <slug>[bot] even if FACTORY_LOGIN was preset. A preset or the
   # station login applies only when no token is applied.
   resolve_factory_login
-  apply_factory_gh_app_token
+  apply_factory_gh_app_token 3000
   write_heartbeat
   GROK_USED=0
   GROK_RESERVED=0
@@ -6346,32 +6357,32 @@ cycle() {
   if [[ $LANE == build ]]; then
     if (( WINDOW_OPEN )); then
       collect_issues || log "collect_issues error"
-      step_build || log "build step error"
+      stage step_build || log "build step error"
     fi
   else
     collect_issues || log "collect_issues error"
     collect_pr_ids || log "collect_pr_ids error"
     if (( WINDOW_OPEN )); then
-      step_merge || log "merge step error"
-      step_cr_autopilot || log "autopilot step error"
-      step_cr_review_resume || log "review resume step error"
-      step_cr_conflict_comment || log "crconflict comment step error"
-      step_cr_fix_comment || log "crfix comment step error"
-      step_conflict_fallback || log "conflict fallback step error"
-      step_independent_review || log "independent review step error"
-      step_fix_fallback || log "fix fallback step error"
+      stage step_merge || log "merge step error"
+      stage step_cr_autopilot || log "autopilot step error"
+      stage step_cr_review_resume || log "review resume step error"
+      stage step_cr_conflict_comment || log "crconflict comment step error"
+      stage step_cr_fix_comment || log "crfix comment step error"
+      stage step_conflict_fallback || log "conflict fallback step error"
+      stage step_independent_review || log "independent review step error"
+      stage step_fix_fallback || log "fix fallback step error"
       # Main lane also builds (maintainer 26 Oct: pace) unless the build lane is
       # alive. build-claim.lock plus the label re-read stop duplicates.
       if build_lane_alive; then
         log "skip step_build: build lane holds ${ROOT}/watch-build.lock"
       else
-        step_build || log "build step error"
+        stage step_build || log "build step error"
       fi
-      step_dependabot_triage || log "dependabot triage step error"
-      step_triage || log "triage step error"
-      step_plan || log "plan step error"
+      stage step_dependabot_triage || log "dependabot triage step error"
+      stage step_triage || log "triage step error"
+      stage step_plan || log "plan step error"
     else
-      step_status_only || log "status snapshot error"
+      stage step_status_only || log "status snapshot error"
     fi
     if [[ $LAST_ACTION == "no action" ]]; then
       LAST_ACTION="no action"
