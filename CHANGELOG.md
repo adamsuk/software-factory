@@ -6,6 +6,12 @@
 
 - The builder prompt written by `scripts/run-work-order.sh` now tells the builder to run the repo's lint command (the leading linter part of `test_command`, here the `shellcheck ...` part) before committing and fix what it reports. When the test command then fails at that lint part, the wrapper gives the builder one in-run retry with the findings; a second lint failure, or any failure outside the lint part, still stops the run at exit 5. New full-run cases in `scripts/test-run-work-order.sh` with a fake builder; existing tests: none changed (#611). Follow-up for a person: `agents/grok-build.md` is protected and could mention the lint step.
 
+## 2026-12-14 (stale flag in pr-status.sh)
+
+### Added
+
+- `scripts/pr-status.sh` prints `stale=<days>` before `verdict=` for an open pull request whose latest commit and latest review are both more than 7 days old. The verdict is unchanged. New cases in `scripts/test-pr-status.sh`; no existing assertion changed (#534).
+
 ## 2026-12-14 (factory TUI data model)
 
 ### Added
