@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14 (factory TUI data model)
+
+### Added
+
+- New `factory_tui/` package: standard-library snapshot dataclasses plus pure `header(snapshot)` and `sections(snapshot)` in `model.py`, a sample `fixtures/snapshot.json`, tests in `factory_tui/test_model.py` and `scripts/test-factory-tui.sh`. No UI yet (#712, epic #697).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
