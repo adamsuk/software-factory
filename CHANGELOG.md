@@ -6,6 +6,12 @@
 
 - The planner prompt in `scripts/watcher/watch.sh` now asks for `Size: S|M` and checkable `- [ ]` done-checks on every child issue. `agents/roles/intake.md` tells intake to propose missing Size and done-checks in the issue body (marked `<!-- factory:proposal -->`) before asking. `scripts/triage-ask.sh` documents that App-written body fields count; Size L and targets outside `FACTORY_REPOS` are still refused. New cases in `scripts/test-triage-ask.sh` and new `scripts/test-watch-plan-fields.sh`; existing tests: none changed (#618).
 
+## 2026-12-14 (station 06 Artifact definition)
+
+### Added
+
+- `docs/stations/06-artifact.md`: owner, input, output and a definition of done made of checks a person can run, plus which enrolled repos meet it today. Linked from `stations/README.md`. Docs only (#616).
+
 ## 2026-12-14 (offline report of retirable work orders)
 
 ### Added
