@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
 
+## 2026-12-14 (opencode back-end works inside the builder container)
+
+### Fixed
+
+- `run_opencode_builder` in `scripts/run-work-order.sh` mounts its prompt file (`$dir.opencode-prompt.txt`, a sibling of the clone) read-only into the container with `add_container_ro_file`, and runs the image's own `opencode` by name instead of the host-resolved path, as #576 did for claude. New case in `scripts/test-run-work-order-llm.sh` (#577).
+
 ## 2026-12-14 (factory TUI snapshot collector)
 
 ### Added
