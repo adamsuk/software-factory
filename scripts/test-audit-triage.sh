@@ -164,6 +164,31 @@ run
 [[ $(grep -c '^issue create ' "$work/calls") -eq 2 ]] || fail "expected two creates"
 pass
 
+tname="already-closed parent: back off, write nothing (#266)"; reset
+printf '## Candidate issues\n\n- Something new\n  Acceptance: x\n' > "$work/cands.md"
+echo 'NEW' > "$work/answer"
+echo 'CLOSED' > "$work/comments.9"
+run
+[[ $status -eq 0 ]] || fail "status $status: $(cat "$work/stderr")"
+grep -q 'already closed' "$work/out" || fail "no back-off message"
+if grep -qE '^issue (comment|create|close) ' "$work/calls"; then fail "wrote after back-off: $(cat "$work/calls")"; fi
+[[ ! -f "$work/mcount" ]] || fail "matcher ran after back-off"
+pass
+
+tname="two runs for one parent: the second backs off (#266)"; reset
+printf '## Candidate issues\n\n- Something new\n  Acceptance: x\n' > "$work/cands.md"
+echo 'NEW' > "$work/answer"
+echo 'OPEN' > "$work/comments.9"
+run
+[[ $status -eq 0 ]] || fail "first run status $status"
+# the first run closed the parent; the serialized second run now sees CLOSED
+echo 'CLOSED' > "$work/comments.9"
+run
+[[ $status -eq 0 ]] || fail "second run status $status"
+[[ $(grep -c '^issue create ' "$work/calls") -eq 1 ]] || fail "expected exactly one create"
+[[ $(grep -c '^issue close ' "$work/calls") -eq 1 ]] || fail "expected exactly one close"
+pass
+
 tname="gh failure -> 7"; reset
 cat > "$work/bin/gh" << 'F'
 #!/usr/bin/env bash
