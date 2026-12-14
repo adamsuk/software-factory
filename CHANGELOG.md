@@ -6,6 +6,12 @@
 
 - `scripts/test-prompt-tasks.sh`: an offline task set (`gh`, `grok`, `curl` denied) that checks `AGENTS.md` keeps its rule sections and anchors, the builder prompt keeps its key rules, and every role brief keeps its required sections. It runs `scripts/lint-prompts.sh` in the same script, prints `ok:` or `FAIL:` per task, and exits non-zero on any failure. Proofs run it against a deliberately broken fixture (`scripts/fixtures/prompt-tasks-broken/`) and two broken copies. The existing `tests` job picks it up through its `scripts/test-*.sh` glob, so no workflow change; `scripts/test-harness-eval.sh` is unchanged (#230).
 
+## 2026-12-14 (tests run inside the station image)
+
+### Changed
+
+- `scripts/run-work-order.sh` now runs the work order's `test_command` in the station image (same runtime, image and restricted network as the builder, only the clone mounted, no model credential or GitHub token), so the box and CI share GNU `find` and `date`, jq 1.7+ and python3 with PyYAML. The Containerfile names `coreutils` and `findutils` explicitly. `agents.test_command` in `.github/factory.yml` runs every `scripts/test-*.sh` again. Its `HOME` and `TMPDIR` tmpfs mounts allow exec, because the suites run stub programs they write there (without it 41 of 68 suites failed in the image). New `scripts/test-run-work-order-tests-container.sh`; `scripts/test-station-image-packages.sh` gains a check that the image installs coreutils, findutils, jq, python3 and python3-yaml; no existing assertion changed or removed (#164).
+
 ## 2026-12-14 (production environment named in station 07)
 
 ### Changed
