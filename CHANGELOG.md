@@ -6,6 +6,12 @@
 
 - The builder prompt written by `scripts/run-work-order.sh` now tells the builder to run the repo's lint command (the leading linter part of `test_command`, here the `shellcheck ...` part) before committing and fix what it reports. When the test command then fails at that lint part, the wrapper gives the builder one in-run retry with the findings; a second lint failure, or any failure outside the lint part, still stops the run at exit 5. New full-run cases in `scripts/test-run-work-order.sh` with a fake builder; existing tests: none changed (#611). Follow-up for a person: `agents/grok-build.md` is protected and could mention the lint step.
 
+## 2026-12-13 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-13 (reviewer brief matches the watcher's review record)
 
 ### Fixed
