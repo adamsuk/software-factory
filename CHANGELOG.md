@@ -6,6 +6,12 @@
 
 - `watch.sh` no longer disagrees with itself: `usage` said every 10 minutes, 08:00 to 22:00, while the loop slept 180 seconds inside 07:00 to 24:00. The window, time zone and cycle sleep are now `FACTORY_WATCH_HOURS`, `FACTORY_WATCH_TZ` (new, default `Europe/London`) and `FACTORY_WATCH_SLEEP` (new, default `180`), read once in `scripts/watcher/factory-env.sh` and used by the window check, status text, log lines and `usage`. Documented in `scripts/watcher/README.md`. New case in `scripts/test-watcher-env.sh`, no existing assertion changed. Touches `scripts/watcher/**` (protected), so it needs the maintainer's review (#522).
 
+## 2026-12-14 (station image ShellCheck matches CI)
+
+### Fixed
+
+- The station image installs ShellCheck 0.11.0 from the official release, pinned and digest-verified to the version the ShellCheck CI job uses, instead of Debian's 0.10.0. Since work orders run `agents.test_command` inside the image (#164), 0.10.0 failed every build on main's own test scripts: it reports SC2317 where 0.11.0 reports SC2329, which those scripts already disable. `scripts/build-station-image.sh` holds the pin; `scripts/test-station-image-packages.sh` fails if it drifts from `lint.yml` or if ShellCheck comes back from apt. Checked by building the image and running the full `test_command` in it (exit 0).
+
 ## 2026-12-14 (prompt task set guards AGENTS.md and role briefs)
 
 ### Added
