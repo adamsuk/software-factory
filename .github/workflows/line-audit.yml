@@ -277,6 +277,11 @@ jobs:
     if: needs.audit.result == 'success' && needs.gate.outputs.parent_issue != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One triage per parent at a time (#266). A second run for the same parent
+    # waits, then scripts/audit-triage.sh sees the parent closed and backs off.
+    concurrency:
+      group: line-audit-triage-${{ needs.gate.outputs.parent_repo }}-${{ needs.gate.outputs.parent_issue }}
+      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
