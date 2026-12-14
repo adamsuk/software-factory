@@ -6,6 +6,12 @@
 
 - `scripts/test-prompt-tasks.sh`: an offline task set (`gh`, `grok`, `curl` denied) that checks `AGENTS.md` keeps its rule sections and anchors, the builder prompt keeps its key rules, and every role brief keeps its required sections. It runs `scripts/lint-prompts.sh` in the same script, prints `ok:` or `FAIL:` per task, and exits non-zero on any failure. Proofs run it against a deliberately broken fixture (`scripts/fixtures/prompt-tasks-broken/`) and two broken copies. The existing `tests` job picks it up through its `scripts/test-*.sh` glob, so no workflow change; `scripts/test-harness-eval.sh` is unchanged (#230).
 
+## 2026-12-13 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
 ## 2026-12-13 (serialize audit triage per research-cycle parent)
 
 ### Fixed
