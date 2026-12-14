@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14 (watcher fixes a Dependabot pinned-SHA failure)
+
+### Added
+
+- The watcher now repairs one narrow Dependabot failure: a PR whose only failing required check fails because a test or baseline file pins the exact SHA the PR replaces. New `scripts/dependabot-pin.sh` confirms through the GitHub API that the PR's new SHA is the commit of the tag in the PR's version comment, then swaps that pin (and nothing else) in a test or baseline file and commits it as `software-factory-line[bot]`; `step_dependabot_triage` pushes it with a normal push. A tag/SHA mismatch, a second failing check, a pin outside test or baseline files, or no version comment leaves the PR to the existing triage and maintainer report, unchanged. New offline `scripts/test-watcher-dependabot-pin.sh` (matching pin, mismatch, unrelated failure). Touches watcher code (`scripts/watcher/**`), a protected path (AGENTS.md section 5), so it needs the maintainer's approval; `agents.test_command` in `.github/factory.yml` is unchanged and the `tests` job picks the new script up by glob (#692).
+
 ## 2026-12-14 (prompt task set guards AGENTS.md and role briefs)
 
 ### Added
