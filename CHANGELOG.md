@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-14 (audit-triage rejects a malformed list item)
+
+### Fixed
+
+- `scripts/audit-triage.sh` now exits 7 with a clear message on an unindented list-like line (`1) Title`, `+ `, `####`) that is not an accepted item start, instead of folding it into the previous candidate's body. New fixture tests in `scripts/test-audit-triage.sh`; existing assertions unchanged (#270).
+
 ## 2026-12-14 (stale flag in pr-status.sh)
 
 ### Added
