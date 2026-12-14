@@ -6,6 +6,12 @@
 
 - `scripts/check-test-assertions.sh` now also fails when a PR adds a skip (an early `exit 0`, `if false`, or a commented-out test case) to an existing `scripts/test-*.sh`, unless `approved-test-change` is present. New test scripts are unaffected. Fixtures added to `scripts/test-check-test-assertions.sh` (#651).
 
+## 2026-12-14 (tests run inside the station image)
+
+### Changed
+
+- `scripts/run-work-order.sh` now runs the work order's `test_command` in the station image (same runtime, image and restricted network as the builder, only the clone mounted, no model credential or GitHub token), so the box and CI share GNU `find` and `date`, jq 1.7+ and python3 with PyYAML. The Containerfile names `coreutils` and `findutils` explicitly. `agents.test_command` in `.github/factory.yml` runs every `scripts/test-*.sh` again. Its `HOME` and `TMPDIR` tmpfs mounts allow exec, because the suites run stub programs they write there (without it 41 of 68 suites failed in the image). New `scripts/test-run-work-order-tests-container.sh`; `scripts/test-station-image-packages.sh` gains a check that the image installs coreutils, findutils, jq, python3 and python3-yaml; no existing assertion changed or removed (#164).
+
 ## 2026-12-14 (production environment named in station 07)
 
 ### Changed
