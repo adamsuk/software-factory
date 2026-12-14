@@ -6,6 +6,12 @@
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
+## 2026-12-13 (serialize audit triage per research-cycle parent)
+
+### Fixed
+
+- Two sub-issues of one research-cycle parent closing close together can no longer both triage and close that parent. The `triage` job in `.github/workflows/line-audit.yml` now runs in a per-parent concurrency group, and `scripts/audit-triage.sh` backs off (exit 0, no writes) when the parent is already closed. New cases in `scripts/test-audit-triage.sh`; none changed (#266).
+
 ## 2026-12-13 (watcher token cannot expire mid-cycle)
 
 ### Fixed
