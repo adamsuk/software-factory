@@ -73,7 +73,8 @@ Compose watcher, put them in `containers/watcher/.env`: exports in the host
 shell do not reach the watcher containers. The watchers read that file
 directly; `FACTORY_EGRESS_ALLOW_EXTRA` reaches `dind-setup` by Compose
 interpolation from the same file. The `export` lines below are for a watcher
-run straight from a shell.
+run straight from a shell; `FACTORY_EGRESS_ALLOW_EXTRA` is not one of those
+(see the egress note below).
 
 - `OPENCODE_CONFIG_CONTENT`: opencode's inline JSON config. It and
   `FACTORY_MODEL` are forwarded into the station container by name. With it
@@ -83,14 +84,15 @@ run straight from a shell.
   the builder's own `permission` and `autoupdate` on top, so it adds the
   provider but cannot loosen the builder's deny rules (#628).
 - `FACTORY_MODEL`: `<provider id>/<model>`, e.g. `ollama/qwen3-coder`.
-- `FACTORY_EGRESS_ALLOW_EXTRA`: space-separated EREs appended to the egress
-  proxy's allowlist by `containers/watcher/dind-setup.sh`, e.g.
-  `^192\.168\.1\.50$`. tinyproxy forwards plain HTTP, so a host entry is
+- `FACTORY_EGRESS_ALLOW_EXTRA`: **Compose watcher only.** Space-separated
+  EREs appended to the egress proxy's allowlist by
+  `containers/watcher/dind-setup.sh`, e.g. `^192\.168\.1\.50$`. Nothing else
+  reads it, so exporting it in a shell does not open egress for a
+  shell-started watcher. tinyproxy forwards plain HTTP, so a host entry is
   enough for `http://<lan-ip>:11434`.
 
 ```bash
 export FACTORY_MODEL=ollama/qwen3-coder
-export FACTORY_EGRESS_ALLOW_EXTRA='^192\.168\.1\.50$'
 export OPENCODE_CONFIG_CONTENT='{
   "$schema": "https://opencode.ai/config.json",
   "provider": {
@@ -103,6 +105,26 @@ export OPENCODE_CONFIG_CONTENT='{
   }
 }'
 ```
+
+### Allowing the host for a shell-started watcher (Quadlet proxy)
+
+A watcher started from a shell sends station traffic through the Quadlet
+proxy (`containers/egress-proxy/factory-egress-proxy.container`), not through
+`dind-setup.sh`. Its allowlist is `containers/egress-proxy/allowlist.txt`,
+baked into the `localhost/factory-egress-proxy:1` image at build time; the unit
+mounts nothing, so editing the file on the host changes nothing until the image
+is rebuilt. To allow a LAN Ollama:
+
+1. Add the host as an ERE line to `containers/egress-proxy/allowlist.txt`,
+   e.g. `^192\.168\.1\.50$`. Keep this local; don't commit your LAN address.
+2. Rebuild the image with `scripts/build-station-image.sh` (same
+   `factory-egress-proxy:1` tag).
+3. Recreate the proxy so it runs the new image:
+   `systemctl --user restart factory-egress-proxy.service`.
+
+The other settings (`FACTORY_MODEL`, `OPENCODE_CONFIG_CONTENT`) stay as
+exports in the shell. See `docs/runbooks/station-container.md` for the proxy
+setup.
 
 ## Role coverage
 
