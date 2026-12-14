@@ -16,7 +16,7 @@ fi
 
 wf="$root/.github/workflows/size-label.yml"
 reviewer="$root/agents/roles/reviewer.md"
-sha=09014a5d0c8641f246411a08f303c08cd7750e24
+sha=0ea658f08938a328cd84fb8d13637ea6c1deb49d
 uses_exact="adamsuk/gh-factory/.github/workflows/size-label.yml@${sha}"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
