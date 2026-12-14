@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-14 (production environment named in station 07)
+
+### Changed
+
+- `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
+
 ## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
 
 ### Fixed
