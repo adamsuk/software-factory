@@ -33,7 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) now runs the adapter for `FACTORY_PROVIDER` instead of always calling grok (#406, part of #400). Its cwd is a target-repo checkout, so, like `review`, the adapter is looked up in the home-repo clone and the checkout is passed as `--workdir`. The role is `builder`, like `fix` (#617). Sandbox and deny rules are the same for every provider, and `conflict` still gets no `GH_TOKEN`. With `FACTORY_PROVIDER` unset or `grok` the grok command line is unchanged. New cases in `scripts/test-watcher-provider.sh`; existing assertions: none changed. `watch.new.sh` has no conflict call site and is untouched.
+- Tests and a comment only, no behaviour change (#406, part of #400). The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) was already routed through the provider seam on main by #617: it runs the adapter for `FACTORY_PROVIDER`, looked up in the home-repo clone with the target-repo checkout passed as `--workdir`, with role `builder` like `fix`. This change adds a comment at that call site in `scripts/watcher/watch.sh` and new cases in `scripts/test-watcher-provider.sh` that pin the routing. Existing tests: new cases added only, no assertion changed. `watch.new.sh` has no conflict call site and is untouched.
 
 ## 2026-12-08 (fix call site on the provider seam)
 
