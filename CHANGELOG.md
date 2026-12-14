@@ -6,6 +6,12 @@
 
 - `scripts/audit-triage.sh` marks its issue comments per parent and candidate, so a second candidate matching the same open issue is no longer dropped. Re-runs still do not double-post, and the old parent-only marker is still recognised (#267).
 
+## 2026-12-14 (audit-triage rejects a malformed list item)
+
+### Fixed
+
+- `scripts/audit-triage.sh` now exits 7 with a clear message on an unindented list-like line (`1) Title`, `+ `, `####`) that is not an accepted item start, instead of folding it into the previous candidate's body. New fixture tests in `scripts/test-audit-triage.sh`; existing assertions unchanged (#270).
+
 ## 2026-12-14 (stale flag in pr-status.sh)
 
 ### Added

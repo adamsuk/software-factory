@@ -141,6 +141,21 @@ run
 grep -q '^issue comment 290 ' "$work/calls" || fail "no comment on #290"
 pass
 
+tname="valid / 1) Title / valid -> 7, not folded into the first candidate (#270)"; reset
+printf '## Candidate issues\n\n- First thing\n  Acceptance: x\n1) Second thing\n- Third thing\n' > "$work/cands.md"
+run
+[[ $status -eq 7 ]] || fail "status $status"
+grep -q 'does not recognize' "$work/stderr" || fail "message does not name the unrecognized form: $(cat "$work/stderr")"
+if grep -qE '^issue (create|comment|close) ' "$work/calls" 2> /dev/null; then fail "wrote despite malformed item"; fi
+pass
+
+tname="indented continuation and prose still fold in (#270)"; reset
+printf '## Candidate issues\n\n- First thing\n  1) indented note\n  Acceptance: x\nSome prose line\n' > "$work/cands.md"
+echo 'NEW' > "$work/answer"
+run
+[[ $status -eq 0 ]] || fail "status $status: $(cat "$work/stderr")"
+pass
+
 tname="list items in an unrecognized format -> 7, parent left open"; reset
 printf '## Candidate issues\n\n1) Enable push protection\n   Acceptance: x\n' > "$work/cands.md"
 run
