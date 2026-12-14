@@ -6,6 +6,12 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
+
+### Fixed
+
+- `scripts/audit-triage.sh` marks its issue comments per parent and candidate, so a second candidate matching the same open issue is no longer dropped. Re-runs still do not double-post, and the old parent-only marker is still recognised (#267).
+
 ## 2026-12-14 (audit-triage rejects a malformed list item)
 
 ### Fixed
