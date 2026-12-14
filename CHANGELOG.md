@@ -6,6 +6,12 @@
 
 - `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
 
+## 2026-12-14 (in-flight cap counts every open issue)
+
+### Fixed
+
+- The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
+
 ## 2026-12-14 (watcher window and interval from factory-env.sh)
 
 ### Fixed
