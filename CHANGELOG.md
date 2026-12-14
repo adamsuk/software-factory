@@ -6,6 +6,18 @@
 
 - New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
 
+## 2026-12-13 (watcher token cannot expire mid-cycle)
+
+### Fixed
+
+- `scripts/gh-app-token.sh` takes `FACTORY_GH_TOKEN_MIN_TTL` (seconds, default 300) and mints a fresh token when the cached one has less left. `scripts/watcher/watch.sh` asks for 3000 s at cycle start and refreshes with 900 s before each lane stage, so a 40 to 45 minute cycle no longer ends in HTTP 401. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#687).
+
+## 2026-12-13 (protect watcher and container code)
+
+### Changed
+
+- AGENTS.md §5 and `scripts/protected-paths.sh` now protect `scripts/watcher/**`, `scripts/watcher-preflight.sh`, `scripts/build-station-image.sh` and `containers/**`, so a PR touching them goes to the maintainer. New cases in `scripts/test-protected-paths.sh`, no existing assertion changed (#585).
+
 ## 2026-12-13 (grok builder container honours the grok settings)
 
 ### Fixed
@@ -50,6 +62,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `containers/station/Containerfile` now installs `ripgrep`, so opencode's `grep` and `glob` tools work inside a station. New offline `scripts/test-station-image-packages.sh` fails if it is dropped (#632).
+
+## 2026-12-10 (Ollama egress docs for shell-started watchers)
+
+### Changed
+
+- `adapters/README.md` ("Local models (Ollama)"): `FACTORY_EGRESS_ALLOW_EXTRA` is read only by `containers/watcher/dind-setup.sh` (the Compose watcher). Added the steps for a shell-started watcher, which uses the Quadlet proxy: add the host to `containers/egress-proxy/allowlist.txt` (baked into the image), rebuild, restart `factory-egress-proxy.service` (#631).
 
 ## 2026-12-10 (watcher records a red check before it starts a fix)
 
