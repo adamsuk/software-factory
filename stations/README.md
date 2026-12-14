@@ -184,6 +184,12 @@ point at the real checkout. At exit it compares the real files with the
 snapshot and prints a notice if they changed, then removes the snapshot.
 Factory scripts can therefore be changed by the ticket that runs them.
 
+## Station 06 Artifact
+
+[`docs/stations/06-artifact.md`](../docs/stations/06-artifact.md) is the written
+contract for the artifact station: owner, input, output, definition of done and
+which enrolled repos meet it today.
+
 ## Promoting a release
 
 Stations read `AGENTS.md`, `agents/roles/<role>.md` and
