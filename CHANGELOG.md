@@ -6,6 +6,12 @@
 
 - `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
 
+## 2026-12-14 (factory TUI data model)
+
+### Added
+
+- New `factory_tui/` package: standard-library snapshot dataclasses plus pure `header(snapshot)` and `sections(snapshot)` in `model.py`, a sample `fixtures/snapshot.json`, tests in `factory_tui/test_model.py` and `scripts/test-factory-tui.sh`. No UI yet (#712, epic #697).
+
 ## 2026-12-14 (triage can move an issue from blocked to ready)
 
 ### Fixed
