@@ -6,6 +6,12 @@
 
 - `scripts/audit-triage.sh` now exits 7 with a clear message on an unindented list-like line (`1) Title`, `+ `, `####`) that is not an accepted item start, instead of folding it into the previous candidate's body. New fixture tests in `scripts/test-audit-triage.sh`; existing assertions unchanged (#270).
 
+## 2026-12-14 (stale flag in pr-status.sh)
+
+### Added
+
+- `scripts/pr-status.sh` prints `stale=<days>` before `verdict=` for an open pull request whose latest commit and latest review are both more than 7 days old. The verdict is unchanged. New cases in `scripts/test-pr-status.sh`; no existing assertion changed (#534).
+
 ## 2026-12-14 (factory TUI data model)
 
 ### Added
