@@ -8,6 +8,12 @@
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
 
+## 2026-12-14 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
+
 ## 2026-12-14 (enrol cue)
 
 ### Changed
