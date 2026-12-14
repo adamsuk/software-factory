@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-13 (builder lints before committing)
+## 2026-12-14 (builder lints before committing)
 
 ### Added
 
 - The builder prompt written by `scripts/run-work-order.sh` now tells the builder to run the repo's lint command (the leading linter part of `test_command`, here the `shellcheck ...` part) before committing and fix what it reports. When the test command then fails at that lint part, the wrapper gives the builder one in-run retry with the findings; a second lint failure, or any failure outside the lint part, still stops the run at exit 5. New full-run cases in `scripts/test-run-work-order.sh` with a fake builder; existing tests: none changed (#611). Follow-up for a person: `agents/grok-build.md` is protected and could mention the lint step.
+
+## 2026-12-14 (triage can move an issue from blocked to ready)
+
+### Fixed
+
+- `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
 
 ## 2026-12-13 (attestation metrics script)
 
