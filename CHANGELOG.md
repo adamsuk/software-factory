@@ -6,6 +6,12 @@
 
 - `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pinned `46b06cea07f9e64621fdf066ba77ac6915163d43`) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
 
+## 2026-12-14 (watcher window and interval from factory-env.sh)
+
+### Fixed
+
+- `watch.sh` no longer disagrees with itself: `usage` said every 10 minutes, 08:00 to 22:00, while the loop slept 180 seconds inside 07:00 to 24:00. The window, time zone and cycle sleep are now `FACTORY_WATCH_HOURS`, `FACTORY_WATCH_TZ` (new, default `Europe/London`) and `FACTORY_WATCH_SLEEP` (new, default `180`), read once in `scripts/watcher/factory-env.sh` and used by the window check, status text, log lines and `usage`. Documented in `scripts/watcher/README.md`. New case in `scripts/test-watcher-env.sh`, no existing assertion changed. Touches `scripts/watcher/**` (protected), so it needs the maintainer's review (#522).
+
 ## 2026-12-14 (opencode back-end works inside the builder container)
 
 ### Fixed
