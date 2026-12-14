@@ -6,6 +6,12 @@
 
 - A saved independent-review PASS is rewritten before its comment is posted when a CodeRabbit review thread on the current head is unresolved and not outdated, or a CodeRabbit review on that head is COMMENTED or CHANGES_REQUESTED with a substantive body. The verdict becomes FIX when those findings are small and in scope, or ESCALATE when a person is needed or the read fails. The comment lists each finding once, the model's own fix entries stay, and an outdated thread does not by itself block PASS. `merge_gate` and the 3-round fix cap are unchanged. A guard failure rewrites a saved PASS to ESCALATE (or removes it), so `step_merge` never reads it. Resolved and outdated threads are skipped by the comment-page check, and follow-up bot comments in one thread count as one finding. New `scripts/test-ir-open-coderabbit-v2.sh` (#451).
 
+## 2026-12-14 (enrol cue)
+
+### Changed
+
+- `adamsuk/cue` joins the default repo list in `scripts/triage-ask.sh` and `scripts/triage-apply-answers.sh` (used when `FACTORY_REPOS` is unset), so a triage answer naming it is applied; both scripts' comments now say "eight-repo default". New cases in `scripts/test-triage-ask.sh` and `scripts/test-triage-apply-answers.sh` cover it (existing tests: one loop list extended, no assertion changed or removed). The README lists cue as a delivery repo. cue gets its own `.github/factory.yml`, `AGENTS.md`, `CHANGELOG.md` and CI in its onboarding PR. Operator follow-up: add `adamsuk/cue` to `FACTORY_REPOS` on the factory host and install the GitHub App on it.
+
 ## 2026-12-14 (in-flight cap counts every open issue)
 
 ### Fixed
