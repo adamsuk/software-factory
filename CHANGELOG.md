@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
 
+## 2026-12-14 (station image ShellCheck matches CI)
+
+### Fixed
+
+- The station image installs ShellCheck 0.11.0 from the official release, pinned and digest-verified to the version the ShellCheck CI job uses, instead of Debian's 0.10.0. Since work orders run `agents.test_command` inside the image (#164), 0.10.0 failed every build on main's own test scripts: it reports SC2317 where 0.11.0 reports SC2329, which those scripts already disable. `scripts/build-station-image.sh` holds the pin; `scripts/test-station-image-packages.sh` fails if it drifts from `lint.yml` or if ShellCheck comes back from apt. Checked by building the image and running the full `test_command` in it (exit 0).
+
 ## 2026-12-14 (prompt task set guards AGENTS.md and role briefs)
 
 ### Added
