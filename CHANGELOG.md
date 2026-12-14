@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14 (Factory TUI app)
+
+### Added
+
+- `python -m factory_tui --snapshot FILE` opens a read-only, full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`markup=False`), so a title like `[bold]x[/]` shows literally. Tests drive it headless with Textual's pilot against `factory_tui/fixtures/snapshot.json` (`factory_tui/test_app.py`, run by `scripts/test-factory-tui.sh`). Navigation and the shortcut footer are the next ticket (#751).
+
 ## 2026-12-14 (station image ShellCheck matches CI)
 
 ### Fixed

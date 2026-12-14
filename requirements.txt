@@ -1,2 +1,5 @@
 # Factory YAML parsing in the review and gate scripts.
 PyYAML>=6.0,<7
+
+# Terminal UI (python -m factory_tui).
+textual>=1.0,<9
