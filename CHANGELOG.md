@@ -6,6 +6,12 @@
 
 - `scripts/audit-triage.sh` now exits 7 with a clear message on an unindented list-like line (`1) Title`, `+ `, `####`) that is not an accepted item start, instead of folding it into the previous candidate's body. New fixture tests in `scripts/test-audit-triage.sh`; existing assertions unchanged (#270).
 
+## 2026-12-14 (triage can move an issue from blocked to ready)
+
+### Fixed
+
+- `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
+
 ## 2026-12-13 (attestation metrics script)
 
 ### Added
