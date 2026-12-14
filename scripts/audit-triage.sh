@@ -84,7 +84,8 @@ open_json=$(gh issue list --repo "$repo" --label factory --state open --limit "$
 open_list=$(printf '%s' "$open_json" | jq -r '.[] | "\(.number)\t\(.title | gsub("[\r\n]"; " "))"') \
   || die 7 "bad issue list"
 
-marker="<!-- factory:audit-triage parent=$parent -->"
+# Older runs left a parent-only marker; keep honouring it so they are not re-posted.
+legacy_marker="<!-- factory:audit-triage parent=$parent -->"
 updated=() filed=() skipped=()
 new_count=0
 
@@ -121,9 +122,12 @@ for cand in "$work"/cand.*; do
   fi
 
   if [[ -n $match ]]; then
+    # Per-candidate marker: two candidates matching one issue each get a comment.
+    cand_hash=$(sha256sum "$cand" | cut -c1-12)
+    marker="<!-- factory:audit-triage parent=$parent cand=$cand_hash -->"
     existing=$(gh issue view "$match" --repo "$repo" --json comments \
       --jq '.comments[].body') || die 7 "gh issue view failed"
-    if printf '%s' "$existing" | grep -qF "$marker"; then
+    if printf '%s' "$existing" | grep -qF -e "$marker" -e "$legacy_marker"; then
       skipped+=("#$match (already commented this cycle)")
       continue
     fi
