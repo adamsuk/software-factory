@@ -56,7 +56,8 @@ factory_owner_blocked() {
   done
   return 1
 }
-# Working-hours window (Europe/London), from FACTORY_WATCH_HOURS as HH-HH:
+# Working-hours window, in the FACTORY_WATCH_TZ time zone (default
+# Europe/London), from FACTORY_WATCH_HOURS as HH-HH:
 # start hour inclusive, end hour exclusive, 24 allowed as the end. Unset or
 # empty is 07-24. Sets FACTORY_WATCH_START and FACTORY_WATCH_END (numbers) and
 # returns 0, or returns 1 and leaves them empty when the value is invalid. An
@@ -74,10 +75,19 @@ factory_watch_label() {
   factory_watch_hours || { printf 'invalid FACTORY_WATCH_HOURS'; return 0; }
   printf '%02d:00-%02d:00' "$FACTORY_WATCH_START" "$FACTORY_WATCH_END"
 }
-# Current hour in Europe/London, 0-23. Tests override this.
+# Time zone of the window (FACTORY_WATCH_TZ, default Europe/London).
+factory_watch_tz() { printf '%s' "${FACTORY_WATCH_TZ:-Europe/London}"; }
+# Seconds between cycles (FACTORY_WATCH_SLEEP, default 180). A value that is
+# not a positive whole number falls back to 180.
+factory_watch_sleep() {
+  local v=${FACTORY_WATCH_SLEEP:-180}
+  [[ $v =~ ^[0-9]+$ ]] && (( 10#$v > 0 )) || v=180
+  printf '%d' "$((10#$v))"
+}
+# Current hour in the window's time zone, 0-23. Tests override this.
 factory_london_hour() {
   local h
-  h=$(TZ=Europe/London date +%H)
+  h=$(TZ=$(factory_watch_tz) date +%H)
   printf '%d' "$((10#$h))"
 }
 # 0 inside the window. An invalid FACTORY_WATCH_HOURS is outside (fail closed).
