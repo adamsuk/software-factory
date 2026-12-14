@@ -18,6 +18,12 @@
 # The slug cache is mode 0600 next to the token. Callers must not use the
 # slug as a comment login unless an installation token was applied.
 #
+#   gh-app-token.sh --repo owner/name
+# mints a token for one work order (#213): the request body names only that
+# repository ({"repositories":["name"]}), the token must expire within an hour,
+# and it is neither read from nor written to the cache, so the next run mints
+# its own. Without --repo the legacy installation-wide, cached token is used.
+#
 # The token is cached outside this repository, mode 0600, and reused until
 # FACTORY_GH_TOKEN_MIN_TTL seconds (default 300, a non-negative integer)
 # before expires_at. A caller that needs a longer-lived token raises it; a
@@ -386,7 +392,7 @@ make_app_jwt() {
 }
 
 mint_token() {
-  local jwt url body_file http json parsed token expires exp_epoch dir
+  local jwt url body_file http json parsed token expires exp_epoch dir now
   if ! now_epoch >/dev/null; then
     warn "could not read the clock; keeping the current gh login"
     exit 0
@@ -400,6 +406,10 @@ mint_token() {
     warn "could not reach the GitHub App installation token endpoint; keeping the current gh login"
     exit 0
   }
+  data_args=()
+  if [[ -n $scoped_repo ]]; then
+    data_args=(--header "Content-Type: application/json" --data "{\"repositories\":[\"${scoped_repo##*/}\"]}")
+  fi
   http=$(curl \
     --silent \
     --show-error \
@@ -409,6 +419,7 @@ mint_token() {
     --header "Accept: application/vnd.github+json" \
     --header "Authorization: Bearer ${jwt}" \
     --header "X-GitHub-Api-Version: 2022-11-28" \
+    "${data_args[@]}" \
     --output "$body_file" \
     --write-out '%{http_code}' \
     "$url" 2>/dev/null) || http=""
@@ -440,8 +451,16 @@ mint_token() {
     warn "GitHub App installation token response had no expiry; keeping the current gh login"
     exit 0
   }
-  dir=$(cache_dir)
-  write_cache "$dir" "$exp_epoch" "$installation_id" "$token"
+  if [[ -n $scoped_repo ]]; then
+    now=$(now_epoch) || now=0
+    if (( exp_epoch > now + 3600 )); then
+      warn "GitHub App installation token lives longer than an hour; keeping the current gh login"
+      exit 0
+    fi
+  else
+    dir=$(cache_dir)
+    write_cache "$dir" "$exp_epoch" "$installation_id" "$token"
+  fi
   unset jwt
   printf '%s\n' "$token"
 }
@@ -449,12 +468,22 @@ mint_token() {
 app_id=${FACTORY_GH_APP_ID:-}
 installation_id=${FACTORY_GH_APP_INSTALLATION_ID:-}
 key_file=${FACTORY_GH_APP_KEY_FILE:-}
+scoped_repo=""
+data_args=()
 
 # Slug only. Must run before the token path's early exits so a configured
 # slug still prints when the caller asks for it. Stdout is the slug alone.
 if [[ ${1:-} == --slug ]]; then
   resolve_app_slug
   exit 0
+fi
+
+if [[ ${1:-} == --repo ]]; then
+  scoped_repo=${2:-}
+  if [[ ! $scoped_repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+    warn "--repo is not owner/name; keeping the current gh login"
+    exit 0
+  fi
 fi
 
 if [[ -z $app_id ]]; then
@@ -483,7 +512,7 @@ if [[ ! -f $key_file || ! -r $key_file ]]; then
 fi
 
 cache_file="$(cache_dir)/installation-token"
-if cached=$(read_cached_token "$cache_file" "$installation_id"); then
+if [[ -z $scoped_repo ]] && cached=$(read_cached_token "$cache_file" "$installation_id"); then
   printf '%s\n' "$cached"
   exit 0
 fi
