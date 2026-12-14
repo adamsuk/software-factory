@@ -6,6 +6,12 @@
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
+## 2026-12-14 (factory TUI snapshot collector)
+
+### Added
+
+- `factory_tui/collect.py`: `snapshot()` builds the TUI model snapshot read-only from watcher state under `$FACTORY_HOME` (heartbeat and status files, budget and ledger, `needs-scott.md` build-fail reasons, log tails), one `gh api graphql` call per repo in `FACTORY_REPOS`, and `scripts/pr-status.sh` for open factory PRs. A missing or unreadable source gives an empty section. `factory_tui/test_collect.py` runs against a fixture state directory and a stub `gh`, and `scripts/test-factory-tui.sh` runs it (#713).
+
 ## 2026-12-14 (station image ShellCheck matches CI)
 
 ### Fixed
