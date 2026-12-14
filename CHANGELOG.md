@@ -6,6 +6,12 @@
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
+## 2026-12-14 (opencode back-end works inside the builder container)
+
+### Fixed
+
+- `run_opencode_builder` in `scripts/run-work-order.sh` mounts its prompt file (`$dir.opencode-prompt.txt`, a sibling of the clone) read-only into the container with `add_container_ro_file`, and runs the image's own `opencode` by name instead of the host-resolved path, as #576 did for claude. New case in `scripts/test-run-work-order-llm.sh` (#577).
+
 ## 2026-12-14 (factory TUI snapshot collector)
 
 ### Added
