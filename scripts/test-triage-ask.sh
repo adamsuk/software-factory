@@ -810,7 +810,7 @@ unset FACTORY_REPOS
 for name in adamsuk/software-factory adamsuk/gh-factory adamsuk/activity-feed adamsuk/line adamsuk/adamsuk; do
   grep -F -q -- "   - ${name}" "$OUT" || fail "default list lost ${name}"
 done
-for name in adamsuk/viva adamsuk/viva-skills; do
+for name in adamsuk/viva adamsuk/viva-skills adamsuk/cue; do
   grep -qxF -- "   - ${name}" "$OUT" || fail "default list missing enrolled ${name}"
 done
 assert_no_label
