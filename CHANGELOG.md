@@ -6,6 +6,12 @@
 
 - A build, triage or foreman run that stops on the provider usage limit ("You've hit your 5-hour limit · resets …") no longer blocks the issue: it stays `factory:ready` (or `factory:triage`), no blocked comment or `needs-scott` entry is written, and the reset time is recorded in `state/provider-pause-until`. Both lanes skip provider calls, with one log line per cycle, until it passes. A provider exit 127 is reported once as a host problem and does not block the issue. `scripts/run-work-order.sh` now echoes the limit message on its exit 3. New `scripts/test-watcher-usage-limit.sh`; existing tests: none changed (#690).
 
+## 2026-12-14 (enrol cue)
+
+### Changed
+
+- `adamsuk/cue` joins the default repo list in `scripts/triage-ask.sh` and `scripts/triage-apply-answers.sh` (used when `FACTORY_REPOS` is unset), so a triage answer naming it is applied; both scripts' comments now say "eight-repo default". New cases in `scripts/test-triage-ask.sh` and `scripts/test-triage-apply-answers.sh` cover it (existing tests: one loop list extended, no assertion changed or removed). The README lists cue as a delivery repo. cue gets its own `.github/factory.yml`, `AGENTS.md`, `CHANGELOG.md` and CI in its onboarding PR. Operator follow-up: add `adamsuk/cue` to `FACTORY_REPOS` on the factory host and install the GitHub App on it.
+
 ## 2026-12-14 (in-flight cap counts every open issue)
 
 ### Fixed
