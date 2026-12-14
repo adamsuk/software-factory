@@ -6,6 +6,12 @@
 
 - New `factory_tui/` package: standard-library snapshot dataclasses plus pure `header(snapshot)` and `sections(snapshot)` in `model.py`, a sample `fixtures/snapshot.json`, tests in `factory_tui/test_model.py` and `scripts/test-factory-tui.sh`. No UI yet (#712, epic #697).
 
+## 2026-12-14 (triage can move an issue from blocked to ready)
+
+### Fixed
+
+- `station-post.sh triage` no longer refuses (exit 4) a status that differs from an earlier triage comment when the maintainer (`FACTORY_APPROVER_LOGIN`, else the repo owner) commented after the latest triage comment. It then posts the new triage comment and sets `factory:ready` or `factory:blocked`. Without such a comment the exit 4 refusal stays. New cases in `scripts/test-station-post.sh`; no existing assertion changed (#639).
+
 ## 2026-12-13 (attestation metrics script)
 
 ### Added
