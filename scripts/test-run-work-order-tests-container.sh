@@ -59,6 +59,8 @@ argv=$(tr '\n' ' ' < "$FAKE_ARGV")
 assert_contains "$argv" "run --rm" "the tests did not go through the runtime"
 assert_contains "$argv" "$clone:$clone" "the clone is not mounted"
 assert_contains "$argv" "--workdir $clone" "the clone is not the working directory"
+assert_contains "$argv" "--tmpfs /factory-tmp:exec" "TMPDIR is noexec, so suites cannot run the stubs they write there"
+assert_contains "$argv" "--tmpfs /factory-home:exec" "HOME is noexec, so suites cannot run the stubs they write there"
 assert_contains "$argv" "factory-station:test bash -c true" "the tests do not run in the station image"
 assert_contains "$argv" "VIRTUAL_ENV=$clone.venv" "the setup snapshot's variables are not forwarded"
 assert_not_contains "$argv" "PATH=/host" "the host PATH was forwarded"

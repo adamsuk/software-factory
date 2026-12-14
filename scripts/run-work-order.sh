@@ -778,8 +778,10 @@ build_tests_command() {
     --volume "$dir:$dir"
     --env HOME=/factory-home
     --env TMPDIR=/factory-tmp
-    --tmpfs /factory-home
-    --tmpfs /factory-tmp
+    # exec: suites write fake gh/docker/python stubs into $TMPDIR and run them;
+    # Docker mounts a plain --tmpfs noexec, which failed 41 of 68 suites.
+    --tmpfs /factory-home:exec
+    --tmpfs /factory-tmp:exec
     --workdir "$dir"
     --network "$network"
   )
