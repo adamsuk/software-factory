@@ -6,6 +6,12 @@
 
 - `scripts/triage-ask.sh` joins the wrapped lines of a `- [ ]` item and judges the full text; counts a short item with a code span plus an observable verb or negation (and a "CHANGELOG entry") as checkable; and honours an approver line `Done-checks: accepted`. `scripts/check-criteria-resolve.sh` resolves globs such as `scripts/test-*.sh` and existing directories such as `scripts/watcher`. New cases in both test suites, no existing assertion changed (#643).
 
+## 2026-12-14 (station 06 Artifact definition)
+
+### Added
+
+- `docs/stations/06-artifact.md`: owner, input, output and a definition of done made of checks a person can run, plus which enrolled repos meet it today. Linked from `stations/README.md`. Docs only (#616).
+
 ## 2026-12-14 (offline report of retirable work orders)
 
 ### Added
