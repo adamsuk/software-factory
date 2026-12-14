@@ -6,6 +6,12 @@
 
 - The watcher's in-flight build cap now counts every open `factory:building`, `factory:gate`, `factory:review` and `factory:merge` issue, however many other issues are open: one `gh issue list --label` query per label, merged and deduped by number, instead of the first 300 open issues. Still fails closed if a query fails. New case in `scripts/test-watcher-in-flight.sh`, no existing assertion changed (#562).
 
+## 2026-12-13 (reviewer brief matches the watcher's review record)
+
+### Fixed
+
+- `agents/roles/reviewer.md` no longer says `scripts/watcher` skips the four-field review record; it describes what `ir_post_comment` posts. `t_ir_record` now asserts the comment carries the full 40-character head SHA (#653).
+
 ## 2026-12-13 (one entry point for agent calls)
 
 ### Added
