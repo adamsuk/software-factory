@@ -6,6 +6,12 @@
 
 - `scripts/triage-ask.sh` joins the wrapped lines of a `- [ ]` item and judges the full text; counts a short item with a code span plus an observable verb or negation (and a "CHANGELOG entry") as checkable; and honours an approver line `Done-checks: accepted`. `scripts/check-criteria-resolve.sh` resolves globs such as `scripts/test-*.sh` and existing directories such as `scripts/watcher`. New cases in both test suites, no existing assertion changed (#643).
 
+## 2026-12-13 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-13 (reviewer brief matches the watcher's review record)
 
 ### Fixed
