@@ -6,6 +6,12 @@
 
 - `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
 
+## 2026-12-13 (attestation metrics script)
+
+### Added
+
+- `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
+
 ## 2026-12-13 (reviewer brief matches the watcher's review record)
 
 ### Fixed
