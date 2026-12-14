@@ -6,6 +6,12 @@
 
 - `scripts/attestation-metrics.sh --repo OWNER/REPO [--limit N]` is a read-only report of the station 06 metric "share of releases with a verified attestation". It downloads each of the last N published releases' assets, runs `gh attestation verify` on them, prints `<tag> verified|unverified|no-assets` per release and a `verified X/N` summary. New `scripts/test-attestation-metrics.sh` (not in CI config, a protected path) (#615).
 
+## 2026-12-13 (reviewer brief matches the watcher's review record)
+
+### Fixed
+
+- `agents/roles/reviewer.md` no longer says `scripts/watcher` skips the four-field review record; it describes what `ir_post_comment` posts. `t_ir_record` now asserts the comment carries the full 40-character head SHA (#653).
+
 ## 2026-12-13 (one entry point for agent calls)
 
 ### Added
