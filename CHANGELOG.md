@@ -6,6 +6,12 @@
 
 - `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
 
+## 2026-12-13 (reviewer brief matches the watcher's review record)
+
+### Fixed
+
+- `agents/roles/reviewer.md` no longer says `scripts/watcher` skips the four-field review record; it describes what `ir_post_comment` posts. `t_ir_record` now asserts the comment carries the full 40-character head SHA (#653).
+
 ## 2026-12-13 (one entry point for agent calls)
 
 ### Added
