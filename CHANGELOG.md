@@ -6,6 +6,12 @@
 
 - Station and builder containers now get `--name factory-<kind>-<repo>-<ref>-<UTC time>` (`factory-station-<time>` when the kind or ref is unknown) and the labels `factory.kind`, `factory.repo`, `factory.ref`, `factory.provider`, `factory.model` and `factory.started`, besides `factory.station=1`, so `docker ps` shows the job, repo and issue. What runs, its network, mounts and security options are unchanged. New cases in `scripts/test-run-work-order-container.sh` and `scripts/test-station-run.sh`; existing tests: none changed (#641).
 
+## 2026-12-14 (station 06 Artifact definition)
+
+### Added
+
+- `docs/stations/06-artifact.md`: owner, input, output and a definition of done made of checks a person can run, plus which enrolled repos meet it today. Linked from `stations/README.md`. Docs only (#616).
+
 ## 2026-12-14 (offline report of retirable work orders)
 
 ### Added
