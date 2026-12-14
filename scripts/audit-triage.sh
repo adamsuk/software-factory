@@ -61,9 +61,16 @@ trap 'rm -rf "$work"' EXIT
 # Split the candidate list: each top-level list item ("- ", "* ", "1. ") or
 # "### " heading starts one; indented lines belong to the current one.
 awk -v dir="$work" '
-  /^([-*]|[0-9]+\.|###) / { n++; f = sprintf("%s/cand.%03d", dir, n) }
+  /^([-*]|[0-9]+\.|###) / { n++; f = sprintf("%s/cand.%03d", dir, n); print > f; next }
+  # An unindented list-like line in another form must not fold into the previous
+  # candidate: record the first one and fail loud below.
+  /^([-*+]|[0-9]+[.)]|####*)[[:space:]]/ && !bad { bad = $0; print bad > (dir "/bad") }
   f != "" { print > f }
 ' "$cfile"
+
+if [[ -s $work/bad ]]; then
+  die 7 "candidates file has a list-like line the parser does not recognize ($(head -c 80 "$work/bad" | tr -d '\r')); use - , * , N. or ### "
+fi
 
 # A section that looks like it lists candidates but split into none (for example
 # "1) Title") must fail loud, not read as "no findings" and close the parent.
