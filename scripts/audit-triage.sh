@@ -17,6 +17,10 @@
 # `NEW` or `MATCH <n>` (optionally `MATCH #<n>`) where <n> is in the open-issue list it was shown, so text
 # it read cannot widen what this script writes.
 #
+# Backs off cleanly (exit 0, writes nothing) when the parent is already closed:
+# the workflow serializes triage per parent, so a second run for the same parent
+# starts after the first closed it and must not comment, file or close again.
+#
 # Exit 0 on success (including no candidates), 2 on bad arguments, 7 when gh or
 # the matcher fails. The audit itself stays read-only: it never runs this.
 set -euo pipefail
@@ -42,6 +46,14 @@ done
   || die 2 "bad --audit-pr"
 matcher=${AUDIT_TRIAGE_MATCHER:-}
 [[ -n $matcher ]] || die 2 "AUDIT_TRIAGE_MATCHER is not set"
+
+# Claim check: a closed parent means an earlier run finished this cycle.
+parent_state=$(gh issue view "$parent" --repo "$repo" --json state --jq .state) \
+  || die 7 "gh issue view (parent state) failed"
+if [[ $parent_state == CLOSED ]]; then
+  echo "audit-triage: parent #$parent is already closed; another run handled it, nothing to do"
+  exit 0
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
