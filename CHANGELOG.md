@@ -6,6 +6,12 @@
 
 - `docs/stations/07-release.md` now names the `production` environment with the maintainer as required reviewer and links the rollback practise log; the rollback runbook states anyone on call can roll back without a second approval. Docs only: the environment itself is a maintainer settings step, not yet created by this change (#646).
 
+## 2026-12-14 (audit-triage keeps every matched candidate's evidence)
+
+### Fixed
+
+- `scripts/audit-triage.sh` marks its issue comments per parent and candidate, so a second candidate matching the same open issue is no longer dropped. Re-runs still do not double-post, and the old parent-only marker is still recognised (#267).
+
 ## 2026-12-14 (audit-triage rejects a malformed list item)
 
 ### Fixed
