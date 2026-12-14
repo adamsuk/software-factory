@@ -6,6 +6,12 @@
 
 - `python -m factory_tui --snapshot FILE` opens a read-only, full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`markup=False`), so a title like `[bold]x[/]` shows literally. Tests drive it headless with Textual's pilot against `factory_tui/fixtures/snapshot.json` (`factory_tui/test_app.py`, run by `scripts/test-factory-tui.sh`). Navigation and the shortcut footer are the next ticket (#751).
 
+## 2026-12-14 (opencode back-end works inside the builder container)
+
+### Fixed
+
+- `run_opencode_builder` in `scripts/run-work-order.sh` mounts its prompt file (`$dir.opencode-prompt.txt`, a sibling of the clone) read-only into the container with `add_container_ro_file`, and runs the image's own `opencode` by name instead of the host-resolved path, as #576 did for claude. New case in `scripts/test-run-work-order-llm.sh` (#577).
+
 ## 2026-12-14 (factory TUI snapshot collector)
 
 ### Added
