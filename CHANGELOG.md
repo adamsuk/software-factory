@@ -6,6 +6,12 @@
 
 - `python -m factory_tui --snapshot FILE` opens a read-only, full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`markup=False`), so a title like `[bold]x[/]` shows literally. Tests drive it headless with Textual's pilot against `factory_tui/fixtures/snapshot.json` (`factory_tui/test_app.py`, run by `scripts/test-factory-tui.sh`). Navigation and the shortcut footer are the next ticket (#751).
 
+## 2026-12-14 (offline report of retirable work orders)
+
+### Added
+
+- `scripts/stale-work-orders.sh <outcomes.json>`: a read-only, offline report that sorts work orders into "candidate to retire" (a related PR has a non-null `merged_at` and the filename appears nowhere outside `agents/work-orders/`) and "keep", with a one-line reason each. Missing or incomplete records are keep; `issue_state` and `merge_allowed` never affect the result. No network, no credentials, no writes. Tests in `scripts/test-stale-work-orders.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#283).
+
 ## 2026-12-14 (enrol cue)
 
 ### Changed
