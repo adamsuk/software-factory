@@ -20,8 +20,20 @@ This builds `localhost/factory-station:claude-<version>-opencode-<version>-gh-<v
 the Claude Code CLI by version, all in that script. `--print` shows the build
 commands without running them.
 
-The station image holds bash, git, gh, jq, python3 with PyYAML, shellcheck and
-the `claude` CLI. It holds no credential and copies nothing from the host.
+The station image holds bash, GNU coreutils (`date`) and findutils (`find`),
+git, gh, jq, python3 with PyYAML, shellcheck and the `claude` CLI. It holds no
+credential and copies nothing from the host.
+
+### Tests run in this image (#164)
+
+`scripts/run-work-order.sh` runs the work order's `agents.test_command` in this
+image, on the restricted network, with only the clone mounted. No model
+credential and no GitHub token are passed in. So the box and CI use the same
+GNU `find` and `date`, jq 1.7+ (Debian trixie) and python3 with PyYAML, and the
+full `scripts/test-*.sh` set runs again. Tools that still differ from the
+`ubuntu-latest` runner: the image has Debian's jq, shellcheck and git, and a
+`gh` pinned by `scripts/build-station-image.sh`; the runner has its own
+versions. Run the suites on the host only when you have the same toolchain.
 
 ## 2. Create the network and start the proxy
 
@@ -196,9 +208,9 @@ afterwards. The proxy refused `api.mixpanel.com` and `grok.com`, which Grok
 tries and does not need. Not run: the watcher itself, end to end, on a host
 that runs it.
 
-Not covered: the Grok builder clones, runs the target repo's tests and pushes
-on the host through `scripts/run-work-order.sh`; only its model child is in a
-container.
+Not covered: the Grok builder clones and pushes on the host through
+`scripts/run-work-order.sh`; its model child and the target repo's tests run in
+containers (#164).
 
 ## A watcher host that cannot run a container
 
