@@ -6,6 +6,12 @@
 
 - `scripts/station-run.sh` now gives every writable station (the foreman, a builder, `--writable`) a fresh clone from origin's default branch with a real push URL, whatever the target repo, and mounts only that clone read-write. Before, a foreman or same-repo builder ran in the operator's live checkout and could switch its branch and leave files modified (seen on #520, PR #572). The clone path is printed as `station-run: writable-clone-path <path>`. grok builders are unchanged (`run-work-order.sh` clones itself). Three existing assertions in `scripts/test-station-run.sh` that required running in place were inverted, and a new case covers the foreman and a same-repo builder; these need the maintainer's review (AGENTS.md section 5) (#573).
 
+## 2026-12-14 (enrol cue)
+
+### Changed
+
+- `adamsuk/cue` joins the default repo list in `scripts/triage-ask.sh` and `scripts/triage-apply-answers.sh` (used when `FACTORY_REPOS` is unset), so a triage answer naming it is applied; both scripts' comments now say "eight-repo default". New cases in `scripts/test-triage-ask.sh` and `scripts/test-triage-apply-answers.sh` cover it (existing tests: one loop list extended, no assertion changed or removed). The README lists cue as a delivery repo. cue gets its own `.github/factory.yml`, `AGENTS.md`, `CHANGELOG.md` and CI in its onboarding PR. Operator follow-up: add `adamsuk/cue` to `FACTORY_REPOS` on the factory host and install the GitHub App on it.
+
 ## 2026-12-14 (in-flight cap counts every open issue)
 
 ### Fixed
