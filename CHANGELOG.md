@@ -6,6 +6,12 @@
 
 - `scripts/check-test-assertions.sh` now also fails when a PR adds a skip (an early `exit 0`, `if false`, or a commented-out test case) to an existing `scripts/test-*.sh`, unless `approved-test-change` is present. New test scripts are unaffected. Fixtures added to `scripts/test-check-test-assertions.sh` (#651).
 
+## 2026-12-13 (release source archives are attested)
+
+### Added
+
+- New `.github/workflows/release.yml` builds the source archive on a published release or `v*` tag, attests it with `actions/attest-build-provenance`, and fails the release if `gh attestation verify` fails; the archive is uploaded only after verify passes. New offline `scripts/test-release-attestation.sh` checks the shape. The station image is not attested (#654).
+
 ## 2026-12-13 (serialize audit triage per research-cycle parent)
 
 ### Fixed
