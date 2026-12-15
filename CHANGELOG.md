@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-14 (name and label station containers)
+## 2026-12-15 (name and label station containers)
 
 ### Added
 
 - Station and builder containers now get `--name factory-<kind>-<repo>-<ref>-<UTC time>` (`factory-station-<time>` when the kind or ref is unknown) and the labels `factory.kind`, `factory.repo`, `factory.ref`, `factory.provider`, `factory.model` and `factory.started`, besides `factory.station=1`, so `docker ps` shows the job, repo and issue. What runs, its network, mounts and security options are unchanged. New cases in `scripts/test-run-work-order-container.sh` and `scripts/test-station-run.sh`; existing tests: none changed (#641).
+
+## 2026-12-15 (Python venv in the tests container)
+
+### Fixed
+
+- `run-work-order.sh` mounts the default Python setup's venv (`<clone>.venv`, beside the clone) into the station tests container and puts its `bin` first on `PATH`. Since tests moved into the image (#694), every Python target failed with `python: command not found`, because only the clone was mounted and the host `PATH` is dropped.
 
 ## 2026-12-14 (station 06 Artifact definition)
 
