@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-14 (factory proposes Size and done-checks)
+## 2026-12-15 (factory proposes Size and done-checks)
 
 ### Changed
 
 - The planner prompt in `scripts/watcher/watch.sh` now asks for `Size: S|M` and checkable `- [ ]` done-checks on every child issue. `agents/roles/intake.md` tells intake to propose missing Size and done-checks in the issue body (marked `<!-- factory:proposal -->`) before asking. `scripts/triage-ask.sh` documents that App-written body fields count; Size L and targets outside `FACTORY_REPOS` are still refused. New cases in `scripts/test-triage-ask.sh` and new `scripts/test-watch-plan-fields.sh`; existing tests: none changed (#618).
+
+## 2026-12-15 (Python venv in the tests container)
+
+### Fixed
+
+- `run-work-order.sh` mounts the default Python setup's venv (`<clone>.venv`, beside the clone) into the station tests container and puts its `bin` first on `PATH`. Since tests moved into the image (#694), every Python target failed with `python: command not found`, because only the clone was mounted and the host `PATH` is dropped.
 
 ## 2026-12-14 (station 06 Artifact definition)
 
