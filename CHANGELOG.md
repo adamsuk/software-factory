@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-14 (list Tessel in README)
+## 2026-12-15 (list Tessel in README)
 
 ### Changed
 
 - README.md's "How the pieces fit" table gains a Tessel row for `adamsuk/tessel` (private, enrolled 2026-12-13), after the Cue row. Docs only (#707).
+
+## 2026-12-15 (Python venv in the tests container)
+
+### Fixed
+
+- `run-work-order.sh` mounts the default Python setup's venv (`<clone>.venv`, beside the clone) into the station tests container and puts its `bin` first on `PATH`. Since tests moved into the image (#694), every Python target failed with `python: command not found`, because only the clone was mounted and the host `PATH` is dropped.
 
 ## 2026-12-14 (station 06 Artifact definition)
 
