@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-14 (failed independent-review runs retry)
+## 2026-12-15 (failed independent-review runs retry)
 
 ### Fixed
 
 - `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
+
+## 2026-12-15 (Python venv in the tests container)
+
+### Fixed
+
+- `run-work-order.sh` mounts the default Python setup's venv (`<clone>.venv`, beside the clone) into the station tests container and puts its `bin` first on `PATH`. Since tests moved into the image (#694), every Python target failed with `python: command not found`, because only the clone was mounted and the host `PATH` is dropped.
 
 ## 2026-12-14 (station 06 Artifact definition)
 
