@@ -61,9 +61,16 @@ trap 'rm -rf "$work"' EXIT
 # Split the candidate list: each top-level list item ("- ", "* ", "1. ") or
 # "### " heading starts one; indented lines belong to the current one.
 awk -v dir="$work" '
-  /^([-*]|[0-9]+\.|###) / { n++; f = sprintf("%s/cand.%03d", dir, n) }
+  /^([-*]|[0-9]+\.|###) / { n++; f = sprintf("%s/cand.%03d", dir, n); print > f; next }
+  # An unindented list-like line in another form must not fold into the previous
+  # candidate: record the first one and fail loud below.
+  /^([-*+]|[0-9]+[.)]|####*)[[:space:]]/ && !bad { bad = $0; print bad > (dir "/bad") }
   f != "" { print > f }
 ' "$cfile"
+
+if [[ -s $work/bad ]]; then
+  die 7 "candidates file has a list-like line the parser does not recognize ($(head -c 80 "$work/bad" | tr -d '\r')); use - , * , N. or ### "
+fi
 
 # A section that looks like it lists candidates but split into none (for example
 # "1) Title") must fail loud, not read as "no findings" and close the parent.
@@ -84,7 +91,8 @@ open_json=$(gh issue list --repo "$repo" --label factory --state open --limit "$
 open_list=$(printf '%s' "$open_json" | jq -r '.[] | "\(.number)\t\(.title | gsub("[\r\n]"; " "))"') \
   || die 7 "bad issue list"
 
-marker="<!-- factory:audit-triage parent=$parent -->"
+# Older runs left a parent-only marker; keep honouring it so they are not re-posted.
+legacy_marker="<!-- factory:audit-triage parent=$parent -->"
 updated=() filed=() skipped=()
 new_count=0
 
@@ -121,9 +129,12 @@ for cand in "$work"/cand.*; do
   fi
 
   if [[ -n $match ]]; then
+    # Per-candidate marker: two candidates matching one issue each get a comment.
+    cand_hash=$(sha256sum "$cand" | cut -c1-12)
+    marker="<!-- factory:audit-triage parent=$parent cand=$cand_hash -->"
     existing=$(gh issue view "$match" --repo "$repo" --json comments \
       --jq '.comments[].body') || die 7 "gh issue view failed"
-    if printf '%s' "$existing" | grep -qF "$marker"; then
+    if printf '%s' "$existing" | grep -qF -e "$marker" -e "$legacy_marker"; then
       skipped+=("#$match (already commented this cycle)")
       continue
     fi

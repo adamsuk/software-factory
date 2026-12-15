@@ -313,6 +313,16 @@ issue_body | grep -qxF 'Target repo: adamsuk/viva-skills' || fail "viva-skills n
 issue_body | grep -qxF 'Size: S' || fail "size not written"
 printf '%s\n' "ok: $tname"
 
+tname="cue is in the default set"
+printf '%s\n' '1. adamsuk/cue' '2. M' > "$ROOT/cue.txt"
+comment_file "$ROOT/c8.json" adamsuk "$ROOT/cue.txt"
+write_issue "$ROOT/body.txt" "$ROOT/c8.json"
+run adamsuk/software-factory 700
+[[ $status -eq 0 ]] || fail "expected exit 0, got $status"
+issue_body | grep -qxF 'Target repo: adamsuk/cue' || fail "cue not written"
+issue_body | grep -qxF 'Size: M' || fail "size not written"
+printf '%s\n' "ok: $tname"
+
 tname="bad arguments"
 run notarepo 1
 [[ $status -eq 1 ]] || fail "bad repo: exit $status"

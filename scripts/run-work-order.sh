@@ -758,6 +758,50 @@ resolve_llm_backend() {
 # shellcheck source=scripts/container-env.sh
 source "$RWO_SCRIPT_DIR/container-env.sh"
 
+# Sets the global tests_cmd array: the runtime invocation that runs the work
+# order's test_command in the station image (#164). Only the clone is mounted
+# (read-write, at its host path). No model credential and no GitHub token are
+# passed: nothing is forwarded except the setup snapshot's own variables (the
+# venv, say), minus PATH, HOME and TMPDIR, which are the host's.
+tests_cmd=()
+build_tests_command() {
+  local dir=$1 runtime image network proxy entry
+  runtime=$(container_runtime) || exit 9
+  image=$(container_image) || exit 9
+  network=$(container_network "$runtime") || exit 9
+  proxy=$(container_proxy) || exit 9
+  tests_cmd=(
+    "$runtime" run --rm
+    --label factory.station=1
+    --cap-drop ALL
+    --security-opt no-new-privileges
+    --volume "$dir:$dir"
+    --env HOME=/factory-home
+    --env TMPDIR=/factory-tmp
+    # exec: suites write fake gh/docker/python stubs into $TMPDIR and run them;
+    # Docker mounts a plain --tmpfs noexec, which failed 41 of 68 suites.
+    --tmpfs /factory-home:exec
+    --tmpfs /factory-tmp:exec
+    --workdir "$dir"
+    --network "$network"
+  )
+  if [[ -n $proxy ]]; then
+    tests_cmd+=(
+      --env "HTTPS_PROXY=$proxy" --env "HTTP_PROXY=$proxy"
+      --env "https_proxy=$proxy" --env "http_proxy=$proxy"
+    )
+  fi
+  tests_cmd+=(--user "$(id -u):$(id -g)")
+  [[ "$(basename -- "$runtime")" != podman ]] || tests_cmd+=(--userns keep-id)
+  for entry in ${setup_env[@]+"${setup_env[@]}"}; do
+    case "$entry" in
+      PATH=* | HOME=* | TMPDIR=* | PWD=* | OLDPWD=* | SHLVL=* | _=* | GH_TOKEN=* | GITHUB_TOKEN=* | XAI_API_KEY=* | CLAUDE_CODE_OAUTH_TOKEN=* | OPENCODE_*=* | OPENROUTER_API_KEY=* | OPENAI_API_KEY=* | ANTHROPIC_API_KEY=*) ;;
+      *=*) tests_cmd+=(--env "$entry") ;;
+    esac
+  done
+  tests_cmd+=("$image")
+}
+
 # Sets the global container_cmd array: the runtime invocation that starts the
 # builder child (any back-end, #388) in a fresh, disposable container (sandbox-no-secrets, #221).
 # Only the clone (rw) and the fenced work order (ro) are mounted, at their
@@ -864,6 +908,10 @@ run_opencode_builder() {
   secrets_dir=${secrets_dir#Read(/}
   secrets_dir=${secrets_dir%/**)}
   { cat "$rules"; printf '\n\n'; cat "$fenced_order"; } > "$prompt"
+  # The prompt is a sibling of the clone, so mount it read-only (#577), and run
+  # the image's own opencode by name; the host path was only for the early check.
+  add_container_ro_file "$prompt"
+  local opencode_run=${opencode_bin##*/}
   perm=$(jq -nc --arg s "$secrets_dir" '{
     autoupdate: false,
     permission: {
@@ -909,7 +957,7 @@ run_opencode_builder() {
     bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
       cd "$1" && exec "$2" run --format json "${m[@]}" --file "$3" \
       "Carry out the attached rules and work order. Do not push or call gh."' \
-      _ "$dir" "$opencode_bin" "$prompt" \
+      _ "$dir" "$opencode_run" "$prompt" \
     > "$dir.opencode-raw.json" || rc=$?
   jq -s '{stopReason: "end_turn",
           num_turns: ([.[] | select(.type == "step_finish")] | length),
@@ -1164,11 +1212,10 @@ main() {
   prepare_env
   check_setup_tree
 
-  if [[ ${#setup_env[@]} -gt 0 ]]; then
-    env -i "${setup_env[@]}" bash -c "$tests" || die 5 "tests failed: $tests"
-  else
-    bash -c "$tests" || die 5 "tests failed: $tests"
-  fi
+  # The tests run in the station image, not on the host (#164), so the box and
+  # CI share GNU find and date, jq 1.7+ and python3 with PyYAML.
+  build_tests_command "$dir"
+  "${tests_cmd[@]}" bash -c "$tests" || die 5 "tests failed: $tests"
 
   write_bench_handoff
 

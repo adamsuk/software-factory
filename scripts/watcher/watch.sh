@@ -28,8 +28,9 @@
 # most 6 times per UTC day (state/plan-count-YYYY-MM-DD).
 # LANE (default main) chooses the process. LANE=build is a second watcher:
 # lock file watch-build.lock, log file watch-build.log, and a [build] prefix
-# on each log line. It does not write status.md. Each cycle keeps the 180s
-# sleep and the Europe/London working-hours window (FACTORY_WATCH_HOURS, default 07-24), and runs only collect_issues
+# on each log line. It does not write status.md. Each cycle keeps the cycle
+# sleep and the working-hours window (FACTORY_WATCH_SLEEP, FACTORY_WATCH_HOURS
+# and FACTORY_WATCH_TZ, set in factory-env.sh), and runs only collect_issues
 # and step_build. It still honours PAUSE and re-reads DAY_CAP and WEEK_CAP
 # from the budget file and the ledger. Its LOOP_CAP is 1 build per cycle.
 # LANE=main skips step_build while watch-build.lock is held (flock -n) and
@@ -378,7 +379,7 @@ refresh_clock() {
   local dow
   dow=$(date -u +%u)
   WEEK_START=$(date -u -d "$((dow - 1)) days ago" +%Y-%m-%d)
-  LONDON_NOW=$(TZ=Europe/London date '+%Y-%m-%d %H:%M %Z')
+  LONDON_NOW=$(TZ=$(factory_watch_tz) date '+%Y-%m-%d %H:%M %Z')
 }
 
 refresh_counts() {
@@ -4722,13 +4723,22 @@ step_fix_fallback() {
 # factory:* label, is not counted. Summed over REPOS. Caller holds
 # build-claim.lock. Returns 1 if a list fails.
 count_open_in_flight() {
-  local repo tmp line
+  local repo tmp line lbl part parts
   local total=0 building=0 gate=0 review=0 merge=0
   local n_total n_building n_gate n_review n_merge
   for repo in "${REPOS[@]}"; do
     tmp=$(mktemp "${TMPDIR:-/tmp}/in-flight.XXXXXX") || return 1
-    if ! timeout 60 gh issue list -R "$repo" --state open --limit 300 \
-        --json number,state,labels >"$tmp" 2>/dev/null; then
+    # One server-side query per in-flight label, so the count does not depend
+    # on how many unrelated issues are open. Merge and dedupe by number: an
+    # issue with two in-flight labels appears in two lists. Any failure fails
+    # closed.
+    parts=()
+    for lbl in factory:building factory:gate factory:review factory:merge; do
+      part=$(timeout 60 gh issue list -R "$repo" --state open --label "$lbl" \
+          --limit 5000 --json number,state,labels 2>/dev/null) || { rm -f "$tmp"; return 1; }
+      parts+=("$part")
+    done
+    if ! printf '%s\n' "${parts[@]}" | jq -s 'add | unique_by(.number)' >"$tmp" 2>/dev/null; then
       rm -f "$tmp"
       return 1
     fi
@@ -5981,10 +5991,10 @@ write_status() {
   refresh_counts
   local tmp pause="no" mode="live" window label
   label=$(factory_watch_label)
-  window="inside ${label} Europe/London"
+  window="inside ${label} $(factory_watch_tz)"
   [[ -e $PAUSE ]] && pause="yes"
   (( DRY )) && mode="dry-run"
-  (( WINDOW_OPEN )) || window="outside ${label} Europe/London (no merges, comments, or grok)"
+  (( WINDOW_OPEN )) || window="outside ${label} $(factory_watch_tz) (no merges, comments, or grok)"
   tmp=$(mktemp "${ROOT}/status.md.XXXXXX")
   {
     printf '%s\n\n' '# Factory watch'
@@ -6240,9 +6250,9 @@ cycle() {
   else
     WINDOW_OPEN=0
     if [[ $LANE == build ]]; then
-      log "outside $(factory_watch_label) Europe/London; build lane idle"
+      log "outside $(factory_watch_label) $(factory_watch_tz); build lane idle"
     else
-      note "outside $(factory_watch_label) Europe/London; status only"
+      note "outside $(factory_watch_label) $(factory_watch_tz); status only"
     fi
   fi
   if [[ $LANE == build ]]; then
@@ -6289,10 +6299,10 @@ cycle() {
 }
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 usage: watch.sh [--once] [--dry-run]
 
-Loop every 10 minutes. Act only from 08:00 to 22:00 Europe/London.
+Loop every $(factory_watch_sleep) seconds. Act only from $(factory_watch_label) $(factory_watch_tz).
 LANE=main (default) runs the full cycle. LANE=build runs only collect_issues and step_build, with its own lock and log.
 --once     run a single cycle and exit
 --dry-run  print actions; do not merge, comment, relabel, push, run grok, write the ledger, or append state/cr-requests.log
@@ -6358,8 +6368,8 @@ main() {
       log "once: done"
       break
     fi
-    log "sleep 180"
-    sleep 180 || true
+    log "sleep $(factory_watch_sleep)"
+    sleep "$(factory_watch_sleep)" || true
   done
 }
 
