@@ -64,6 +64,17 @@ assert_contains "$argv" "--tmpfs /factory-home:exec" "HOME is noexec, so suites 
 assert_contains "$argv" "factory-station:test bash -c true" "the tests do not run in the station image"
 assert_contains "$argv" "VIRTUAL_ENV=$clone.venv" "the setup snapshot's variables are not forwarded"
 assert_not_contains "$argv" "PATH=/host" "the host PATH was forwarded"
+assert_not_contains "$argv" "$clone.venv:" "a venv was mounted though setup made none"
+
+tname="python-venv-is-mounted-and-first-on-path"
+mkdir -p "$clone.venv/bin"
+build_tests_command "$clone"
+"${tests_cmd[@]}" bash -c 'true'
+vargv=$(tr '\n' ' ' < "$FAKE_ARGV")
+assert_contains "$vargv" "$clone.venv:$clone.venv" "the setup venv beside the clone is not mounted"
+assert_contains "$vargv" "PATH=$clone.venv/bin:/usr/local/sbin" "the venv's bin is not first on the tests container's PATH"
+assert_not_contains "$vargv" "PATH=/host" "the host PATH was forwarded"
+rmdir "$clone.venv/bin" "$clone.venv"
 
 tname="no-credentials-in-the-tests-container"
 for secret in sentinel-164-xai sentinel-164-gh sentinel-164-ghub sentinel-164-claude; do
