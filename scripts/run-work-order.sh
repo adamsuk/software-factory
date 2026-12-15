@@ -803,6 +803,17 @@ build_tests_command() {
       *=*) tests_cmd+=(--env "$entry") ;;
     esac
   done
+  # The default Python setup builds its venv at "$dir.venv", beside the clone,
+  # so mount it at the same path and put its bin first: test_command's python,
+  # pip and pytest are then the venv's. Its interpreter link (/usr/bin/python3)
+  # resolves in the station image too. Without this every Python target failed
+  # with "python: command not found" once tests moved into the image (#694).
+  if [[ -d "$dir.venv" ]]; then
+    tests_cmd+=(
+      --volume "$dir.venv:$dir.venv"
+      --env "PATH=$dir.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    )
+  fi
   tests_cmd+=("$image")
 }
 
