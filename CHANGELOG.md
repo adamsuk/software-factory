@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-14 (Factory TUI app)
+## 2026-12-15 (Factory TUI app)
 
 ### Added
 
 - `python -m factory_tui --snapshot FILE` opens a read-only, full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`markup=False`), so a title like `[bold]x[/]` shows literally. Tests drive it headless with Textual's pilot against `factory_tui/fixtures/snapshot.json` (`factory_tui/test_app.py`, run by `scripts/test-factory-tui.sh`). Navigation and the shortcut footer are the next ticket (#751).
+
+## 2026-12-15 (Python venv in the tests container)
+
+### Fixed
+
+- `run-work-order.sh` mounts the default Python setup's venv (`<clone>.venv`, beside the clone) into the station tests container and puts its `bin` first on `PATH`. Since tests moved into the image (#694), every Python target failed with `python: command not found`, because only the clone was mounted and the host `PATH` is dropped.
 
 ## 2026-12-14 (station 06 Artifact definition)
 
