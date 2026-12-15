@@ -632,7 +632,7 @@ argv=" $(last_run) "
 re=' --name factory-triage-line-75-[0-9]{8}T[0-9]{6} '
 [[ "$argv" =~ $re ]] || fail "no readable --name: $argv"
 for l in factory.station=1 factory.kind=triage factory.repo=adamsuk/line factory.ref=75 \
-  factory.provider=opencode factory.model=test-model; do
+  factory.provider=opencode; do
   [[ "$argv" == *" --label $l "* ]] || fail "missing label $l"
 done
 [[ "$argv" == *" --label factory.started="* ]] || fail "no factory.started label"

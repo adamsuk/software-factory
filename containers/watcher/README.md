@@ -9,9 +9,9 @@ inside `dind`.
 Every station and builder container is named
 `factory-<kind>-<repo>-<issue-or-pr>-<UTC time>` and carries the labels
 `factory.station=1`, `factory.kind`, `factory.repo`, `factory.ref`,
-`factory.provider`, `factory.model` and `factory.started`. To see the job, how
-long it has run and its model:
+`factory.provider` and `factory.started`. To see the job, how
+long it has run:
 
 ```sh
-docker compose exec dind docker ps --format 'table {{.Names}}\t{{.RunningFor}}\t{{.Label "factory.model"}}'
+docker compose exec dind docker ps --format 'table {{.Names}}\t{{.RunningFor}}\t{{.Label "factory.started"}}'
 ```

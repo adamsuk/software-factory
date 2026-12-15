@@ -158,7 +158,6 @@ container_identity() {
     --label "factory.repo=$repo"
     --label "factory.ref=$ref"
     --label "factory.provider=$provider"
-    --label "factory.model=${FACTORY_MODEL:-}"
     --label "factory.started=$started"
   )
 }

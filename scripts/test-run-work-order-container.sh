@@ -194,7 +194,7 @@ while [[ $# -gt 0 ]]; do
       envs+=("$2")
       shift 2
       ;;
-    --tmpfs | --workdir | --user | --userns | --network | --label) shift 2 ;;
+    --tmpfs | --workdir | --user | --userns | --network | --label | --name) shift 2 ;;
     *)
       shift
       break
@@ -478,13 +478,12 @@ argv=" $(printf '%s ' "${container_cmd[@]}")"
 re=' --name factory-build-software-factory-641-[0-9]{8}T[0-9]{6} '
 [[ "$argv" =~ $re ]] || fail "no readable --name: $argv"
 for l in factory.station=1 factory.kind=build factory.repo=adamsuk/software-factory factory.ref=641 \
-  factory.provider=grok factory.model=test-model; do
+  factory.provider=grok; do
   assert_contains "$argv" " --label $l " "missing label $l"
 done
 re=' --label factory.started=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z '
 [[ "$argv" =~ $re ]] || fail "no factory.started label"
-build_container_command "$clone" "$named_order"
-assert_contains " $(printf '%s ' "${container_cmd[@]}")" " --label factory.model= " "factory.model not empty when unset"
+assert_not_contains "$argv" "test-model" "the model value is on the runtime argv"
 
 tname="a station container name is valid for unusual input"
 container_identity triage "owner/my.repo.name" "" grok
