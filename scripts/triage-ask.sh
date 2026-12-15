@@ -355,11 +355,11 @@ def questions_for(owner, answers=()):
         # One work order is one small change. A size L issue goes back to its
         # owner to split; it is never ready as it stands.
         missing.append("split")
-    if accepted:
-        pass
-    elif not tasks:
+    # "Done-checks: accepted" clears only ac-vague. With no checklist at all
+    # there is nothing to accept, so ac-missing is still asked.
+    if not tasks:
         missing.append("ac-missing")
-    elif not all(checkable(item) for item in tasks):
+    elif not accepted and not all(checkable(item) for item in tasks):
         missing.append("ac-vague")
     if ambiguous("\n".join(prose)):
         missing.append("problem")

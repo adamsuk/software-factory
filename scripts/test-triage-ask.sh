@@ -1817,5 +1817,15 @@ run adamsuk/software-factory 310
 [[ "$status" -eq 2 ]] || fail "non-approver acceptance counted, got $status"
 printf '%s\n' "ok: $tname"
 
+tname="approver Done-checks: accepted does not clear a missing checklist"
+reset_gh
+printf '%s\n' 'Problem: the gate rejects a clear done-check because it is judged vague.' \
+  'Target repo: adamsuk/software-factory' 'Size: M' > "$ROOT/nochecks.txt"
+comments_from "$ROOT/accepted.json" "$ROOT/accepted.txt"
+write_issue "No checks" "$ROOT/nochecks.txt" "$ROOT/accepted.json"
+run adamsuk/software-factory 310
+[[ "$status" -eq 2 ]] || fail "acceptance cleared a missing checklist, got $status"
+printf '%s\n' "ok: $tname"
+
 unset FACTORY_CRITERIA_RESOLVE
 printf '%s\n' "ok: triage-ask"
