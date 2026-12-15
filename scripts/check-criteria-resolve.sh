@@ -119,10 +119,7 @@ for wf in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
 done
 shopt -u nullglob
 
-# 0 when rel is an existing file or directory under root (see path_exists_under_root). Empty, "." and ".." segments are
-# rejected, and so is any symlink among the components (a link inside root
-# that points inside root does not resolve either), so a link cannot fake a
-# hit. The resolved real path must also stay inside the real root.
+# Glob helper for path_exists_under_root (below).
 # A glob (* or ?) resolves when it matches at least one entry under root.
 # The pattern is expanded with the shell's own globbing, relative to root;
 # a match that is a symlink or leaves root does not count.
