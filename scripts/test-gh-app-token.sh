@@ -1034,6 +1034,14 @@ rm -f "$tmpdir/token.next"
 printf '%s\n' "$((expires_epoch - 7200))" > "$tmpdir/now"
 got3=$(bash "$helper" --repo acme/widgets 2>/dev/null) || true
 [[ -z $got3 ]] || fail "a token expiring beyond an hour was accepted"
+# A token expiring at about now+3600 (local clock a minute behind) is accepted.
+skew_now=$((expires_epoch - 3600 - 60))
+skew_exp=$(python3 -c 'import datetime,sys;print(datetime.datetime.fromtimestamp(int(sys.argv[1]),datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$((skew_now + 3660))")
+printf '%s\n' "$skew_exp" > "$tmpdir/expires"
+printf '%s\n' "ghs_skewed" > "$tmpdir/token"
+printf '%s\n' "$skew_now" > "$tmpdir/now"
+got4=$(bash "$helper" --repo acme/widgets 2>/dev/null) || fail "scoped token at about now+3600 was refused"
+[[ $got4 == ghs_skewed ]] || fail "scoped token with small clock skew was not accepted"
 
 [[ ! -e $HOME/.config/gh ]] || fail "a test used gh config"
 echo "ok  gh-app-token"

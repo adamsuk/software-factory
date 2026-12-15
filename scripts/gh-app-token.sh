@@ -452,8 +452,9 @@ mint_token() {
     exit 0
   }
   if [[ -n $scoped_repo ]]; then
+    # Allow 2 minutes of clock skew: GitHub issues about now+3600, and a local clock a little behind would otherwise reject every scoped token.
     now=$(now_epoch) || now=0
-    if (( exp_epoch > now + 3600 )); then
+    if (( exp_epoch > now + 3600 + 120 )); then
       warn "GitHub App installation token lives longer than an hour; keeping the current gh login"
       exit 0
     fi
