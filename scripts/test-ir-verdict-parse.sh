@@ -60,16 +60,16 @@ run_both() {
   done
 }
 
-# $1 case name, $2 grok JSON path. Output with no usable verdict is a failed
-# run: ir_save_result returns non-zero and writes no result file.
+# $1 case name, $2 grok JSON path. Strict mode: output with no usable verdict
+# is a failed run; ir_save_result returns non-zero and writes no result file.
 run_failed() {
   local name=$1 grok=$2 label rc
   for label in watch watch.new; do
     rc=0
     # shellcheck disable=SC1090,SC1091
-    ( source "$work/fn-${label}.sh"; ir_save_result "$grok" "$work/${name}.${label}.json" "$sha" ) || rc=$?
+    ( source "$work/fn-${label}.sh"; ir_save_result "$grok" "$work/${name}.failed.${label}.json" "$sha" strict ) || rc=$?
     (( rc != 0 )) || fail "$name ($label): expected a failed run"
-    [[ ! -e $work/${name}.${label}.json ]] || fail "$name ($label): result file written"
+    [[ ! -e $work/${name}.failed.${label}.json ]] || fail "$name ($label): result file written"
   done
 }
 
@@ -171,12 +171,24 @@ assert_no_raw fline
 pass "VERDICT: FIX with no findings becomes ESCALATE"
 
 write_text "$work/sentence.grok" $'The change should PASS review.\nI wrote VERDICT: PASS in the middle of this sentence.\nDo not ESCALATE lightly.\n'
+run_both sentence "$work/sentence.grok"
+assert_verdict sentence ESCALATE
+assert_summary sentence "Independent review output was missing or not parseable."
+assert_escalate_has sentence "Review did not return a usable verdict."
+assert_raw sentence "$work/sentence.grok"
+pass "words inside a sentence are not a verdict"
 run_failed sentence "$work/sentence.grok"
-pass "words inside a sentence are not a verdict (failed run)"
+pass "words inside a sentence are not a verdict (strict: failed run)"
 
 write_text "$work/none.grok" 'No verdict was returned by the model.'
+run_both none "$work/none.grok"
+assert_verdict none ESCALATE
+assert_summary none "Independent review output was missing or not parseable."
+assert_escalate_has none "Review did not return a usable verdict."
+assert_raw none "$work/none.grok"
+pass "unparseable output escalates and records the grok path"
 run_failed none "$work/none.grok"
-pass "unparseable output is a failed run, not an ESCALATE verdict"
+pass "unparseable output is a failed run in strict mode"
 
 jq -n --arg text '{"verdict":"FIX","summary":"Later in text.","fix":["Review: later"]}' \
   '{structuredOutput:{verdict:"PASS",summary:"From schema.",fix:[],dismissed:[],escalate:[]}, text:$text}' \

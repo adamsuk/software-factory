@@ -4265,7 +4265,7 @@ step_independent_review() {
       continue
     fi
     (( ir_rc != 0 )) && log "independent review grok rc=${ir_rc} ${repo}#${pr}"
-    if ! ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA"; then
+    if ! ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA" strict; then
       # A failed run is not a verdict: no result, no comment, retry next cycle.
       rm -f "$marker" "$result_file"
       ir_record_failure "$repo" "$pr" "$GATE_SHA"
@@ -4306,15 +4306,16 @@ ir_record_failure() {
   fi
 }
 
-# $1 grok JSON, $2 result file, $3 sha. Writes a verdict object. Returns 1 and
-# writes nothing when the output has no usable verdict (a failed run).
+# $1 grok JSON, $2 result file, $3 sha, $4 "strict" (optional). Writes a verdict
+# object. With strict, returns 1 and writes nothing when the output has no
+# usable verdict (a failed run).
 # Structured output wins. Otherwise the last PASS, FIX, or ESCALATE object
 # in .text (or .result), including several JSON values or trailing text.
 # Then a final VERDICT line, or a final line that is exactly PASS, FIX, or
-# ESCALATE. Unparseable output is a failed run: return 1, no result file.
-# The grok file is not rewritten.
+# ESCALATE. Unparseable output: strict is a failed run (return 1, no result
+# file); otherwise ESCALATE with the grok path in raw. The grok file is not rewritten.
 ir_save_result() {
-  local out=$1 dest=$2 sha=$3 obj v
+  local out=$1 dest=$2 sha=$3 strict=${4:-} obj v
   obj=$(jq -c '
     def obj_of($x):
       if ($x | type) == "object" then $x
@@ -4367,7 +4368,10 @@ ir_save_result() {
       end
   ' "$out" 2>/dev/null || true)
   if [[ -z $obj || $obj == null ]]; then
-    return 1
+    # Strict (the review loop): a failed run, no result file. Otherwise the
+    # legacy ESCALATE fallback that records the grok path in raw.
+    [[ $strict == strict ]] && return 1
+    obj=$(jq -nc --arg raw "$out" '{verdict:"ESCALATE",summary:"Independent review output was missing or not parseable.",agreed_behaviour:"not available",checks_ran:"not available",unasked_behaviour:"not available",blast_radius:"not available",fix:[],dismissed:[],escalate:["Review did not return a usable verdict."],raw:$raw}')
   fi
   v=$(jq -r '.verdict | tostring | ascii_upcase' <<< "$obj")
   # FIX with nothing to fix cannot be acted on.

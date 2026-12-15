@@ -35,7 +35,7 @@ result="$work/result.json"
 
 # Unusable output: failed run, no result file (so no comment is posted).
 printf '%s\n' '{"text":"You have hit your usage limit."}' > "$work/limit.grok"
-rc=0; ir_save_result "$work/limit.grok" "$result" "$sha" || rc=$?
+rc=0; ir_save_result "$work/limit.grok" "$result" "$sha" strict || rc=$?
 (( rc != 0 )) || fail "unusable output should fail"
 [[ ! -e $result ]] || fail "result written for a failed run"
 pass "unusable output writes no result"
