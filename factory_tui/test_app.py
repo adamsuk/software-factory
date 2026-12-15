@@ -1,7 +1,24 @@
 import asyncio
 import dataclasses
 import unittest
+import importlib.util
+import subprocess
+import sys
 from pathlib import Path
+
+REQUIREMENTS = Path(__file__).resolve().parent.parent / "requirements.txt"
+
+
+def ensure_textual() -> None:
+    """Install the pinned dependencies when textual is missing (CI runs no pip step)."""
+    if importlib.util.find_spec("textual") is None:
+        cmd = [sys.executable, "-m", "pip", "install", "--quiet", "-r", str(REQUIREMENTS)]
+        if subprocess.run(cmd).returncode != 0:
+            # PEP 668 system Python: retry into the user site.
+            subprocess.run(cmd + ["--user", "--break-system-packages"], check=True)
+
+
+ensure_textual()
 
 from factory_tui.app import FactoryApp, load_snapshot
 from factory_tui.model import SECTION_NAMES, header, sections
