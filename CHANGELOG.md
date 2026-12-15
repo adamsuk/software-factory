@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-14 (usage limit pauses the lanes)
+## 2026-12-15 (usage limit pauses the lanes)
 
 ### Fixed
 
 - A build, triage or foreman run that stops on the provider usage limit ("You've hit your 5-hour limit · resets …") no longer blocks the issue: it stays `factory:ready` (or `factory:triage`), no blocked comment or `needs-scott` entry is written, and the reset time is recorded in `state/provider-pause-until`. Both lanes skip provider calls, with one log line per cycle, until it passes. A provider exit 127 is reported once as a host problem and does not block the issue. `scripts/run-work-order.sh` now echoes the limit message on its exit 3. New `scripts/test-watcher-usage-limit.sh`; existing tests: none changed (#690).
+
+## 2026-12-15 (Python venv in the tests container)
+
+### Fixed
+
+- `run-work-order.sh` mounts the default Python setup's venv (`<clone>.venv`, beside the clone) into the station tests container and puts its `bin` first on `PATH`. Since tests moved into the image (#694), every Python target failed with `python: command not found`, because only the clone was mounted and the host `PATH` is dropped.
 
 ## 2026-12-14 (station 06 Artifact definition)
 
