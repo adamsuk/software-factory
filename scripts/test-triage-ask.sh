@@ -1781,7 +1781,7 @@ The colour of the banner is wrong on the settings page and should match the them
 
 Target repo: adamsuk/software-factory
 
-<!-- factory:proposal -->
+<!-- factory-proposal -->
 Proposed by intake, edit freely:
 Size: S
 - [ ] `scripts/test-banner.sh` (new) passes and shows the themed colour

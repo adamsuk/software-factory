@@ -12,7 +12,7 @@ grep -F -q "'- [ ]' done-checks" <<< "$plan" || fail "planner prompt lacks done-
 grep -F -q '(new)' <<< "$plan" || fail "planner prompt lacks (new) marker"
 
 intake=$root/agents/roles/intake.md
-grep -F -q '<!-- factory:proposal -->' "$intake" || fail "intake lacks proposal marker"
+grep -F -q '<!-- factory-proposal -->' "$intake" || fail "intake lacks proposal marker"
 grep -F -q "Propose, don't just ask" "$intake" || fail "intake lacks propose step"
 grep -F -q 'edit the body as the App' "$intake" || fail "intake lacks App body edit"
 echo "ok: watch-plan-fields"
