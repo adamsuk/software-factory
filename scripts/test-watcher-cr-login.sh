@@ -7,6 +7,7 @@
 # skipped (return 2, like the hourly cap), recorded once per PR and command
 # in needs-scott, and other comments still post with the App token.
 # A fake gh is first on PATH. Nothing contacts GitHub. ShellCheck covers this file.
+# shellcheck disable=SC2016  # single quotes are deliberate: code is evaluated by a child shell, backticks are literal
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
