@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-16 (ignore Python bytecode)
+
+### Fixed
+
+- Add a root `.gitignore` for `__pycache__/`, `*.pyc`, test and lint caches, and local venvs. The #751 build committed `factory_tui/__pycache__/test_*.pyc`, which the protected-path check reads as changed tests, so the run stopped for a person instead of opening a PR.
+
 ## 2026-12-15 (Python venv in the tests container)
 
 ### Fixed

@@ -1,0 +1,12 @@
+# Python bytecode and tool caches. A build that ran the tests would
+# otherwise commit factory_tui/__pycache__/test_*.pyc, which the
+# protected-path check reads as changed tests (#751).
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local virtual environments
+.venv/
+venv/
