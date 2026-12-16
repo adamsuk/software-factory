@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-15 (Factory TUI app)
+## 2026-12-16 (Factory TUI app)
 
 ### Added
 
 - `python -m factory_tui --snapshot FILE` opens a read-only, full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`markup=False`), so a title like `[bold]x[/]` shows literally. Tests drive it headless with Textual's pilot against `factory_tui/fixtures/snapshot.json` (`factory_tui/test_app.py`, run by `scripts/test-factory-tui.sh`). Navigation and the shortcut footer are the next ticket (#751).
+
+## 2026-12-16 (root .gitignore)
+
+### Fixed
+
+- New root `.gitignore` for `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.venv/` and `venv/`, so `git add -A` in a build no longer commits Python bytecode that later rebuilds "edit" and `run-work-order.sh` treats as edits to existing tests. `containers/watcher/.gitignore` is unchanged (#769).
 
 ## 2026-12-15 (Python venv in the tests container)
 
