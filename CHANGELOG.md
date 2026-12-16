@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-15 (one repo-scoped token per work order)
+## 2026-12-16 (one repo-scoped token per work order)
 
 ### Changed
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring more than an hour (plus 2 minutes of clock skew) away, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
+
+## 2026-12-16 (root .gitignore)
+
+### Fixed
+
+- New root `.gitignore` for `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.venv/` and `venv/`, so `git add -A` in a build no longer commits Python bytecode that later rebuilds "edit" and `run-work-order.sh` treats as edits to existing tests. `containers/watcher/.gitignore` is unchanged (#769).
 
 ## 2026-12-15 (Python venv in the tests container)
 
