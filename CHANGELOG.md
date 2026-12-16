@@ -1,12 +1,18 @@
 # Changelog
 
-## 2026-12-15 (watcher reads each PR once per cycle)
+## 2026-12-16 (watcher reads each PR once per cycle)
 
 ### Changed
 
 - `scripts/watcher/watch.sh` gates each PR once per cycle: `merge_gate` caches its `GATE_*` values per `repo#pr` and drops the entry when the cycle comments on, pushes to, merges or dismisses a review on that PR; `pr_is_sensitive` is cached by head, base and protected state. Nothing is kept across cycles. `step_cr_conflict_comment`, `step_conflict_fallback` and `step_fix_fallback` skip a PR before any `gh` call when a `crconflict-sens` (head and base) or `fixscope` (head) needs-scott marker already exists for its current head, and log one line. The watcher reads `scripts/pr-status.sh` once per repo per cycle and passes it to `ready-gate.sh`. Decisions are unchanged.
 - `scripts/ready-gate.sh` takes an optional `--status-file FILE` holding `pr-status.sh` output; with it the verdicts are the same and `pr-status.sh` is not called. Without it nothing changes.
 - New `scripts/test-watch-cycle-cache.sh`; new case in `scripts/test-ready-gate.sh`. Existing tests: none changed (#629).
+
+## 2026-12-16 (root .gitignore)
+
+### Fixed
+
+- New root `.gitignore` for `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.venv/` and `venv/`, so `git add -A` in a build no longer commits Python bytecode that later rebuilds "edit" and `run-work-order.sh` treats as edits to existing tests. `containers/watcher/.gitignore` is unchanged (#769).
 
 ## 2026-12-15 (Python venv in the tests container)
 
