@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-16 (root .gitignore)
+
+### Fixed
+
+- New root `.gitignore` for `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.venv/` and `venv/`, so `git add -A` in a build no longer commits Python bytecode that later rebuilds "edit" and `run-work-order.sh` treats as edits to existing tests. `containers/watcher/.gitignore` is unchanged (#769).
+
 ## 2026-12-15 (Python venv in the tests container)
 
 ### Fixed
