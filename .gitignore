@@ -1,0 +1,8 @@
+# Python bytecode, caches and virtualenvs stay out of git (#769).
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
