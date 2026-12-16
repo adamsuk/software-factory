@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-15 (list Tessel in README)
+## 2026-12-16 (list Tessel in README)
 
 ### Changed
 
 - README.md's "How the pieces fit" table gains a Tessel row for `adamsuk/tessel` (private, enrolled 2026-12-13), after the Cue row. Docs only (#707).
+
+## 2026-12-16 (root .gitignore)
+
+### Fixed
+
+- New root `.gitignore` for `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.venv/` and `venv/`, so `git add -A` in a build no longer commits Python bytecode that later rebuilds "edit" and `run-work-order.sh` treats as edits to existing tests. `containers/watcher/.gitignore` is unchanged (#769).
 
 ## 2026-12-15 (Python venv in the tests container)
 
