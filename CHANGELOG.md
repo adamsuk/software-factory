@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-15 (note Harden-Runner inheritance in changelog.yml)
+## 2026-12-16 (note Harden-Runner inheritance in changelog.yml)
 
 ### Changed
 
 - `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pinned `46b06cea07f9e64621fdf066ba77ac6915163d43`) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
+
+## 2026-12-16 (root .gitignore)
+
+### Fixed
+
+- New root `.gitignore` for `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.venv/` and `venv/`, so `git add -A` in a build no longer commits Python bytecode that later rebuilds "edit" and `run-work-order.sh` treats as edits to existing tests. `containers/watcher/.gitignore` is unchanged (#769).
 
 ## 2026-12-15 (Python venv in the tests container)
 
