@@ -6,6 +6,22 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-17
+
+### Added
+
+- `scripts/watcher/watch.sh`: the watcher keeps sensitive PRs up to date with `main` as the App bot (#773).
+  Group A (sensitive only through test files) is treated like an ordinary PR whatever its verdict: BEHIND is
+  updated via `update-branch` with `expected_head_sha`, DIRTY with only `CHANGELOG.md` conflicting goes to the
+  CHANGELOG-only Grok resolve, any other conflict records needs-scott naming the files. No CodeRabbit commands.
+  Group B (protected path, CI file, lockfile) is handled only on an independent PASS for the head with green
+  required checks; other conflicts name the files and warn that a maintainer push blocks approval
+  (`require_last_push_approval`). One update per head and base pair, and the PR's own files outside
+  `CHANGELOG.md` must be byte-identical after an update or the push is refused. The new head is reviewed again.
+  Without the App token (`GH_TOKEN` not `ghs_*`) a sensitive PR is handed to the maintainer as before (same
+  `crconflict-sens-...` needs-scott key for DIRTY) instead of being skipped.
+  New `scripts/test-watcher-sens-update.sh`; the maintainer must add it to `agents.test_command`.
+
 ## 2026-12-17 (agent merges on)
 
 ### Changed
