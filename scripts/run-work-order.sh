@@ -698,7 +698,11 @@ apply_factory_gh_app_token() {
   token=""
   if [[ -f $helper ]]; then
     if [[ -n ${repo:-} ]]; then
-      token=$(bash "$helper" --repo "$repo") || token=""
+      if [[ -n ${issue_repo:-} && $issue_repo != "$repo" ]]; then
+        token=$(bash "$helper" --repo "$repo" --repo "$issue_repo") || token=""
+      else
+        token=$(bash "$helper" --repo "$repo") || token=""
+      fi
     else
       token=$(bash "$helper") || token=""
     fi

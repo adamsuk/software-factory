@@ -2,6 +2,12 @@
 
 ## 2026-12-17
 
+### Fixed
+
+- The work-order token covers the issue's repo too (#779): `gh-app-token.sh` accepts repeated `--repo` (one owner,
+  every name in the `repositories` array; a malformed name or mixed owners warns and mints nothing), and
+  `apply_factory_gh_app_token` requests `repo` plus `issue_repo` when they differ, so cross-repo post-backs work again.
+
 ### Added
 
 - `scripts/watcher/watch.sh`: the watcher keeps sensitive PRs up to date with `main` as the App bot (#773).
