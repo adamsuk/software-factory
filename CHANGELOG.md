@@ -281,6 +281,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
 
+## 2026-12-14 (watcher conflict call site on the provider seam)
+
+### Changed
+
+- Tests and a comment only, no behaviour change (#406, part of #400). The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) was already routed through the provider seam on main by #617: it runs the adapter for `FACTORY_PROVIDER`, looked up in the home-repo clone with the target-repo checkout passed as `--workdir`, with role `builder` like `fix`. This change adds a comment at that call site in `scripts/watcher/watch.sh` and new cases in `scripts/test-watcher-provider.sh` that pin the routing. Existing tests: new cases added only, no assertion changed. `watch.new.sh` has no conflict call site and is untouched.
+
 ## 2026-12-08 (fix call site on the provider seam)
 
 ### Changed
