@@ -12,5 +12,8 @@ permissions:
   pull-requests: read
 
 jobs:
+  # This job only calls a reusable workflow, so it cannot have its own steps. It inherits
+  # step-security/harden-runner (audit mode, pin set by the callee)
+  # from the first step of the called gh-factory changelog workflow below.
   changelog:
     uses: adamsuk/gh-factory/.github/workflows/changelog.yml@6fe317398acb62d38c2417dc67309587801a8e95 # main

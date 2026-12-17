@@ -12,6 +12,12 @@
 
 - `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring more than an hour (plus 2 minutes of clock skew) away, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
 
+## 2026-12-16 (note Harden-Runner inheritance in changelog.yml)
+
+### Changed
+
+- `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pin set by the callee) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
+
 ## 2026-12-16 (factory proposes Size and done-checks)
 
 ### Changed
