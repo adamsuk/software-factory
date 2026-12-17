@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-16 (factory proposes Size and done-checks)
+
+### Changed
+
+- The planner prompt in `scripts/watcher/watch.sh` now asks for `Size: S|M` and checkable `- [ ]` done-checks on every child issue. `agents/roles/intake.md` tells intake to propose missing Size and done-checks in the issue body (marked `<!-- factory-proposal -->`) before asking. `scripts/triage-ask.sh` documents that App-written body fields count; Size L and targets outside `FACTORY_REPOS` are still refused. New cases in `scripts/test-triage-ask.sh` and new `scripts/test-watch-plan-fields.sh`; existing tests: none changed (#618).
+
 ## 2026-12-16 (failed independent-review runs retry)
 
 ### Fixed

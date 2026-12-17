@@ -28,7 +28,8 @@
 # in that set. The already-asked marker also counts from that approver and
 # from the factory app: software-factory-line, with or without a trailing
 # [bot], and FACTORY_LOGIN the same way when it is set. An app comment is
-# never an answer. The issue body is the filer's text and is still read.
+# never an answer. The issue body is read whoever wrote it, so Size and
+# done-checks that intake proposed by editing the body as the App count (#618).
 set -euo pipefail
 
 die() { echo "triage-ask: $2" >&2; exit "$1"; }
