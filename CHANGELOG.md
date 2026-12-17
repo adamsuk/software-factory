@@ -6,6 +6,12 @@
 
 - A build, triage or foreman run that stops on the provider usage limit ("You've hit your 5-hour limit · resets …") no longer blocks the issue: it stays `factory:ready` (or `factory:triage`), no blocked comment or `needs-scott` entry is written, and the reset time is recorded in `state/provider-pause-until`. Both lanes skip provider calls, with one log line per cycle, until it passes. A provider exit 127 is reported once as a host problem and does not block the issue. `scripts/run-work-order.sh` now echoes the limit message on its exit 3. New `scripts/test-watcher-usage-limit.sh`; existing tests: none changed (#690).
 
+## 2026-12-16 (failed independent-review runs retry)
+
+### Fixed
+
+- `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
+
 ## 2026-12-16 (list Tessel in README)
 
 ### Changed
