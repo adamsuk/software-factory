@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-16 (usage limit pauses the lanes)
+## 2026-12-17 (usage limit pauses the lanes)
 
 ### Fixed
 
