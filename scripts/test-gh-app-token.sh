@@ -314,7 +314,7 @@ export FACTORY_GH_APP_INSTALLATION_ID=800195002
 tname="cache-hit"
 # The second id pair wrote its own cache. Reset to the first installation's
 # token and a clock well before expiry, then prove a repeat does not mint.
-rm -rf "$XDG_CACHE_HOME/software-factory"
+rm -rf "${tmpdir:?}/xdg/software-factory"
 printf '0\n' > "$tmpdir/calls/count"
 rm -rf "$tmpdir/calls/1" "$tmpdir/calls/2" "$tmpdir/calls/3" "$tmpdir/calls/4"
 printf '%s\n' "$((expires_epoch - 3600))" > "$tmpdir/now"
@@ -351,7 +351,7 @@ bash "$helper" >"$out" 2>"$err"
 # --- minimum remaining lifetime (#687) -----------------------------------------
 
 tname="min-ttl-replaces-short-cache"
-rm -rf "$XDG_CACHE_HOME/software-factory"
+rm -rf "${tmpdir:?}/xdg/software-factory"
 printf '0\n' > "$tmpdir/calls/count"
 printf '%s\n' "$((expires_epoch - 3600))" > "$tmpdir/now"
 printf '%s\n' "ghs_firsttoken" > "$tmpdir/token"
@@ -999,6 +999,49 @@ for rel in scripts/watcher/watch.sh; do
   done
 done
 rm -rf "$login_root"
+
+# --- per-work-order scoped token (#213) -------------------------------------
+
+tname="scoped-token"
+rm -rf "${tmpdir:?}/xdg/software-factory"
+printf '0\n' > "$tmpdir/calls/count"
+printf '%s\n' "ghs_scopedone" > "$tmpdir/token"
+printf '%s\n' "ghs_scopedtwo" > "$tmpdir/token.next"
+scoped_now=$((expires_epoch - 3000))
+printf '%s\n' "$scoped_now" > "$tmpdir/now"
+scoped_exp=$(python3 -c 'import datetime,sys;print(datetime.datetime.fromtimestamp(int(sys.argv[1]),datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$((scoped_now + 3600))")
+printf '%s\n' "$scoped_exp" > "$tmpdir/expires"
+got1=$(bash "$helper" --repo acme/widgets 2>"$tmpdir/stderr") || fail "scoped mint failed"
+[[ $got1 == ghs_scopedone ]] || fail "first scoped run did not mint a token"
+[[ $(curl_count) == 1 ]] || fail "first scoped run made $(curl_count) requests"
+grep -F -q -x '{"repositories":["widgets"]}' "$tmpdir/calls/1/args" \
+  || fail "request body does not name only the order's repository"
+[[ $(grep -c 'repositories' "$tmpdir/calls/1/args") == 1 ]] || fail "body names more than one repositories list"
+[[ ! -e $tmpdir/xdg/software-factory/installation-token ]] || fail "scoped token was cached"
+got2=$(bash "$helper" --repo acme/gadgets 2>>"$tmpdir/stderr") || fail "second scoped mint failed"
+[[ $got2 == ghs_scopedtwo ]] || fail "second run reused the first token"
+[[ $(curl_count) == 2 ]] || fail "second scoped run did not call the token endpoint"
+grep -F -q -x '{"repositories":["gadgets"]}' "$tmpdir/calls/2/args" || fail "second body names the wrong repository"
+if grep -F -q 'ghs_scoped' "$tmpdir/stderr"; then fail "token printed to stderr"; fi
+# An unscoped run sends no body.
+if bash "$helper" >/dev/null 2>&1 && grep -q 'repositories' "$tmpdir/calls/3/args" 2>/dev/null; then
+  fail "unscoped request carried a repository list"
+fi
+# A token living past an hour is refused.
+printf '%s\n' "$expires_at" > "$tmpdir/expires"
+printf '%s\n' "ghs_toolong" > "$tmpdir/token"
+rm -f "$tmpdir/token.next"
+printf '%s\n' "$((expires_epoch - 7200))" > "$tmpdir/now"
+got3=$(bash "$helper" --repo acme/widgets 2>/dev/null) || true
+[[ -z $got3 ]] || fail "a token expiring beyond an hour was accepted"
+# A token expiring at about now+3600 (local clock a minute behind) is accepted.
+skew_now=$((expires_epoch - 3600 - 60))
+skew_exp=$(python3 -c 'import datetime,sys;print(datetime.datetime.fromtimestamp(int(sys.argv[1]),datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$((skew_now + 3660))")
+printf '%s\n' "$skew_exp" > "$tmpdir/expires"
+printf '%s\n' "ghs_skewed" > "$tmpdir/token"
+printf '%s\n' "$skew_now" > "$tmpdir/now"
+got4=$(bash "$helper" --repo acme/widgets 2>/dev/null) || fail "scoped token at about now+3600 was refused"
+[[ $got4 == ghs_skewed ]] || fail "scoped token with small clock skew was not accepted"
 
 [[ ! -e $HOME/.config/gh ]] || fail "a test used gh config"
 echo "ok  gh-app-token"
