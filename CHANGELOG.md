@@ -6,6 +6,22 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-17
+
+### Added
+
+- `scripts/watcher/watch.sh`: the watcher keeps sensitive PRs up to date with `main` as the App bot (#773).
+  Group A (sensitive only through test files) is treated like an ordinary PR whatever its verdict: BEHIND is
+  updated via `update-branch` with `expected_head_sha`, DIRTY with only `CHANGELOG.md` conflicting goes to the
+  CHANGELOG-only Grok resolve, any other conflict records needs-scott naming the files. No CodeRabbit commands.
+  Group B (protected path, CI file, lockfile) is handled only on an independent PASS for the head with green
+  required checks; other conflicts name the files and warn that a maintainer push blocks approval
+  (`require_last_push_approval`). One update per head and base pair, and the PR's own files outside
+  `CHANGELOG.md` must be byte-identical after an update or the push is refused. The new head is reviewed again.
+  Without the App token (`GH_TOKEN` not `ghs_*`) a sensitive PR is handed to the maintainer as before (same
+  `crconflict-sens-...` needs-scott key for DIRTY) instead of being skipped.
+  New `scripts/test-watcher-sens-update.sh`; the maintainer must add it to `agents.test_command`.
+
 ## 2026-12-17 (agent merges on)
 
 ### Changed

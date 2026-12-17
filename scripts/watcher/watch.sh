@@ -2468,6 +2468,44 @@ pr_is_sensitive() {
   return 1
 }
 
+# Splits a sensitive PR into two groups (#773). Sets PR_SENS_GROUP and returns 0
+# when the PR is sensitive, returns 1 when it is not.
+#   A: sensitive only because of test files (nothing protected, CI or lockfile).
+#   B: anything else sensitive (protected path, CI file, lockfile, unknown list).
+pr_sensitive_group() {
+  local repo=$1 pr=$2 files status filename previous p why
+  PR_SENS_GROUP=""
+  pr_is_sensitive "$repo" "$pr" || return 1
+  PR_SENS_GROUP=B
+  [[ $GATE_PROTECTED == n ]] || return 0
+  files=$(fetch_files "$repo" "$pr") || return 0
+  while IFS=$'\t' read -r status filename previous; do
+    for p in "${filename:-}" "${previous:-}"; do
+      [[ -n $p && $p != null ]] || continue
+      why=$(scope_sensitive_reasons "$p")
+      [[ -z $why || $why == "test file" ]] || return 0
+    done
+  done < "$files"
+  PR_SENS_GROUP=A
+  return 0
+}
+
+# 0 when the head carries an independent PASS and every required check is green.
+gate_pass_green() {
+  [[ $GATE_IR == PASS && $GATE_VERDICT == ok ]]
+}
+
+# Prints "path blob" for each file the PR changes, except CHANGELOG.md, at REF.
+# Equal output before and after an update means those files are byte-identical.
+pr_files_snapshot() {
+  local dir=$1 ref=$2 repo=$3 pr=$4 files status filename previous
+  files=$(fetch_files "$repo" "$pr") || return 1
+  while IFS=$'\t' read -r status filename previous; do
+    [[ -n ${filename:-} && $filename != CHANGELOG.md ]] || continue
+    printf '%s %s\n' "$filename" "$(git -C "$dir" rev-parse -q --verify "${ref}:${filename}" 2>/dev/null || echo missing)"
+  done < "$files" | sort
+}
+
 lockfile_name() {
   case "${1##*/}" in
     package-lock.json|yarn.lock|pnpm-lock.yaml|poetry.lock|uv.lock|Cargo.lock|Gemfile.lock|go.sum|composer.lock|Pipfile.lock|*.lock)
@@ -3626,7 +3664,7 @@ step_conflict_fallback() {
   # Grok job. CodeRabbit was already asked. Changelog-only merge of origin/main,
   # and only for a non-protected PR whose head is still the commented SHA and
   # whose request is at least 60 minutes old. Protected PRs never get Grok.
-  local item repo pr rc slug marker age key when dir extra_path
+  local item repo pr rc slug marker age key when dir extra_path sens_grp before after
   local -a conflicts
   for item in "${PR_IDS[@]}"; do
     repo=${item%%|*}
@@ -3655,7 +3693,28 @@ step_conflict_fallback() {
       continue
     fi
     marker="${STATE}/crconflict-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}"
-    if [[ ! -f $marker ]]; then
+    # Sensitive PRs (#773): group A takes the ordinary Grok path whatever the
+    # verdict; group B only on PASS + green. Both push as the bot, no CodeRabbit.
+    sens_grp=""
+    if pr_sensitive_group "$repo" "$pr"; then
+      sens_grp=$PR_SENS_GROUP
+      if [[ $sens_grp == B ]] && ! gate_pass_green; then
+        needs_scott "crconflict-sens-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}" \
+          "$(printf '%s\n' "${repo}#${pr} ${GATE_URL}" "Head ${GATE_SHA} is DIRTY against base ${GATE_BASE_SHA} and the PR is sensitive (${PR_SENS_WHY})." "No independent PASS with green checks on this head, so the watcher does not touch it. Needs a person.")" \
+          || true
+        continue
+      fi
+      if [[ ${GH_TOKEN:-} != ghs_* ]]; then
+        # No App token: the old hand-off, never a silent skip.
+        needs_scott "crconflict-sens-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}" \
+          "$(printf '%s\n' "${repo}#${pr} ${GATE_URL}" "Head ${GATE_SHA} is DIRTY against base ${GATE_BASE_SHA} and the PR is sensitive (${PR_SENS_WHY})." "The watcher has no App token to push as the bot, and CodeRabbit may not resolve conflicts on it. Needs a person.")" \
+          || true
+        continue
+      fi
+    fi
+    if [[ -n $sens_grp ]]; then
+      :
+    elif [[ ! -f $marker ]]; then
       if pr_is_sensitive "$repo" "$pr"; then
         needs_scott "crconflict-sens-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}" \
           "$(printf '%s\n' "${repo}#${pr} ${GATE_URL}" "Head ${GATE_SHA} is DIRTY against base ${GATE_BASE_SHA} and the PR is sensitive (${PR_SENS_WHY})." "CodeRabbit may not resolve conflicts on it and Grok does not merge main into it. Needs a person.")" \
@@ -3680,7 +3739,7 @@ step_conflict_fallback() {
         continue
       fi
     fi
-    if [[ $GATE_PROTECTED == y ]]; then
+    if [[ -z $sens_grp && $GATE_PROTECTED == y ]]; then
       key="crconflict-wait-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}"
       if [[ -e ${STATE}/${key} ]]; then
         log "conflict protected wait already recorded ${repo}#${pr} ${GATE_SHORT}"
@@ -3692,7 +3751,7 @@ step_conflict_fallback() {
         || true
       continue
     fi
-    if [[ $GATE_PROTECTED != n ]]; then
+    if [[ -z $sens_grp && $GATE_PROTECTED != n ]]; then
       log "conflict fallback skip ${repo}#${pr}: protected=${GATE_PROTECTED}"
       continue
     fi
@@ -3711,6 +3770,10 @@ step_conflict_fallback() {
     fi
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
     git -C "$dir" checkout -B "$GATE_BRANCH" "origin/${GATE_BRANCH}" || { log "checkout failed ${repo}#${pr}"; continue; }
+    before=""
+    if [[ -n $sens_grp ]]; then
+      before=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr") || { log "snapshot failed ${repo}#${pr}"; continue; }
+    fi
     rc=0
     git -C "$dir" merge --no-edit origin/main || rc=$?
     if (( rc == 0 )); then
@@ -3774,6 +3837,15 @@ step_conflict_fallback() {
             continue
           }
         fi
+        if [[ -n $sens_grp ]]; then
+          after=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr" || echo changed)
+          if [[ $after != "$before" ]]; then
+            git -C "$dir" reset --hard "origin/${GATE_BRANCH}" || true
+            needs_scott "conflict-${slug}-${pr}-${GATE_SHA}" \
+              "${repo}#${pr} changelog resolve would change the PR's own files outside CHANGELOG.md. Not pushed. Head ${GATE_SHA}." || true
+            continue
+          fi
+        fi
         if git -C "$dir" push origin "$GATE_BRANCH"; then
           note "pushed changelog merge for ${repo}#${pr}"
           DID_MUTATE=1
@@ -3792,8 +3864,66 @@ step_conflict_fallback() {
         listed=$(printf '%s\n' "${conflicts[@]}")
       fi
       abort_merge "$dir" "$GATE_BRANCH"
+      local push_note=""
+      if [[ $sens_grp == B ]]; then
+        push_note="A maintainer push would block approval (require_last_push_approval); resolve it with a push from someone other than the approver."
+      fi
       needs_scott "conflict-${slug}-${pr}-${GATE_SHA}" \
-        "$(printf '%s\n' "${repo}#${pr} is DIRTY and conflicts are not CHANGELOG-only. Head ${GATE_SHA} branch ${GATE_BRANCH}." "Files:" "${listed:-<none listed>}")" || true
+        "$(printf '%s\n' "${repo}#${pr} is DIRTY and conflicts are not CHANGELOG-only. Head ${GATE_SHA} branch ${GATE_BRANCH}." ${push_note:+"$push_note"} "Files:" "${listed:-<none listed>}")" || true
+    fi
+  done
+}
+
+# BEHIND sensitive PRs (#773): update the branch as the bot, never as a person
+# (a maintainer push blocks approval via require_last_push_approval). Group A
+# whatever the verdict; group B only on PASS. Both need green required checks.
+# Once per head and base pair. The new head gets its own independent review.
+# Non-sensitive PRs are untouched.
+step_sensitive_update() {
+  local item repo pr rc slug marker
+  for item in "${PR_IDS[@]}"; do
+    repo=${item%%|*}
+    pr=${item##*|}
+    slug=$(repo_slug "$repo")
+    rc=0
+    merge_gate "$repo" "$pr" || rc=$?
+    if (( rc == 3 )); then
+      log "sens update skip ${repo}#${pr}: ${GATE_REASON}"
+      continue
+    fi
+    [[ $GATE_MERGE == BEHIND ]] || continue
+    sha_ok "$GATE_SHA" || continue
+    sha_ok "$GATE_BASE_SHA" || continue
+    pr_in_focus "$repo" "$GATE_TITLE" "$GATE_BODY" || continue
+    [[ $GATE_VERDICT == ok ]] || continue
+    pr_sensitive_group "$repo" "$pr" || continue
+    if [[ $PR_SENS_GROUP == B ]] && ! gate_pass_green; then
+      log "sens update skip ${repo}#${pr}: no PASS on ${GATE_SHORT}"
+      continue
+    fi
+    if [[ ${GH_TOKEN:-} != ghs_* ]]; then
+      log "sens update skip ${repo}#${pr}: needs the App token"
+      needs_scott "sensupd-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}" \
+        "$(printf '%s\n' "${repo}#${pr} ${GATE_URL}" "Head ${GATE_SHA} is BEHIND base ${GATE_BASE_SHA} and the PR is sensitive (${PR_SENS_WHY})." "The watcher has no App token to update it as the bot. Needs a person; a maintainer update would block approval (require_last_push_approval).")" \
+        || true
+      continue
+    fi
+    marker="sensupd-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}"
+    if [[ -e ${STATE}/${marker} ]]; then
+      log "sens update already done ${repo}#${pr} ${GATE_SHORT}"
+      continue
+    fi
+    if (( DRY )); then
+      note "DRY-RUN would update-branch ${repo}#${pr} head ${GATE_SHORT} as the bot"
+      continue
+    fi
+    mkdir -p "$STATE"
+    printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${STATE}/${marker}"
+    if timeout 60 gh api -X PUT "repos/${repo}/pulls/${pr}/update-branch" -f "expected_head_sha=${GATE_SHA}" >/dev/null; then
+      note "updated ${repo}#${pr} (${PR_SENS_GROUP}) from ${GATE_SHORT} as the bot; new head needs review"
+      DID_MUTATE=1
+    else
+      log "update-branch failed ${repo}#${pr}"
     fi
   done
 }
@@ -6374,6 +6504,7 @@ cycle() {
       stage step_cr_conflict_comment || log "crconflict comment step error"
       stage step_cr_fix_comment || log "crfix comment step error"
       stage step_conflict_fallback || log "conflict fallback step error"
+      stage step_sensitive_update || log "sensitive update step error"
       stage step_independent_review || log "independent review step error"
       stage step_fix_fallback || log "fix fallback step error"
       # Main lane also builds (maintainer 26 Oct: pace) unless the build lane is
