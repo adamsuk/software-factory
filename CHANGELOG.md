@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-16 (watcher resolves CHANGELOG-only merge conflicts itself)
+## 2026-12-17 (watcher resolves CHANGELOG-only merge conflicts itself)
 
 ### Changed
 
