@@ -6,11 +6,34 @@
 
 - `scripts/station-run.sh` now gives every writable station (the foreman, a builder, `--writable`) a fresh clone from origin's default branch with a real push URL, whatever the target repo, and mounts only that clone read-write. Before, a foreman or same-repo builder ran in the operator's live checkout and could switch its branch and leave files modified (seen on #520, PR #572). The clone path is printed as `station-run: writable-clone-path <path>`. grok builders are unchanged (`run-work-order.sh` clones itself). Three existing assertions in `scripts/test-station-run.sh` that required running in place were inverted, and a new case covers the foreman and a same-repo builder; these need the maintainer's review (AGENTS.md section 5) (#573).
 
+## 2026-12-17 (agent merges on)
+
+### Changed
+
+- `.github/factory.yml`: `agents.merge: true`, at the maintainer's request on 2026-12-17 (his "yes" on
+  #542, 2026-12-08, once #152 and #209 closed). The `factory-main` ruleset now enforces required checks,
+  one approving review and code owner review on main, which was the condition for turning it back on.
+  Ordinary, non-protected `factory/` PRs only; protected PRs and ESCALATE verdicts stay with the
+  maintainer. README and `stations/run-factory.md` no longer say merging stays with the maintainer, and
+  `scripts/test-gh-app-token.sh` now asserts `merge: true`.
+
 ## 2026-12-17 (archive changelog entries before 2026-12-01)
 
 ### Changed
 
 - Moved every `CHANGELOG.md` section dated before 2026-12-01, plus the old `[Unreleased]` section (all October items), verbatim into `docs/changelog-archive.md`, and linked it from the bottom of `CHANGELOG.md`. The file was about 130,910 bytes, at the 131,072-byte environment-variable limit the reusable changelog check hits; text moved only, no entry edited (#774).
+
+## 2026-12-16 (one repo-scoped token per work order)
+
+### Changed
+
+- `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring more than an hour (plus 2 minutes of clock skew) away, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
+
+## 2026-12-16 (note Harden-Runner inheritance in changelog.yml)
+
+### Changed
+
+- `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pin set by the callee) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
 
 ## 2026-12-16 (factory proposes Size and done-checks)
 
@@ -286,6 +309,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
+
+## 2026-12-14 (watcher conflict call site on the provider seam)
+
+### Changed
+
+- Tests and a comment only, no behaviour change (#406, part of #400). The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) was already routed through the provider seam on main by #617: it runs the adapter for `FACTORY_PROVIDER`, looked up in the home-repo clone with the target-repo checkout passed as `--workdir`, with role `builder` like `fix`. This change adds a comment at that call site in `scripts/watcher/watch.sh` and new cases in `scripts/test-watcher-provider.sh` that pin the routing. Existing tests: new cases added only, no assertion changed. `watch.new.sh` has no conflict call site and is untouched.
 
 ## 2026-12-08 (fix call site on the provider seam)
 
