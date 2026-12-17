@@ -6,11 +6,34 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-17 (agent merges on)
+
+### Changed
+
+- `.github/factory.yml`: `agents.merge: true`, at the maintainer's request on 2026-12-17 (his "yes" on
+  #542, 2026-12-08, once #152 and #209 closed). The `factory-main` ruleset now enforces required checks,
+  one approving review and code owner review on main, which was the condition for turning it back on.
+  Ordinary, non-protected `factory/` PRs only; protected PRs and ESCALATE verdicts stay with the
+  maintainer. README and `stations/run-factory.md` no longer say merging stays with the maintainer, and
+  `scripts/test-gh-app-token.sh` now asserts `merge: true`.
+
 ## 2026-12-17 (archive changelog entries before 2026-12-01)
 
 ### Changed
 
 - Moved every `CHANGELOG.md` section dated before 2026-12-01, plus the old `[Unreleased]` section (all October items), verbatim into `docs/changelog-archive.md`, and linked it from the bottom of `CHANGELOG.md`. The file was about 130,910 bytes, at the 131,072-byte environment-variable limit the reusable changelog check hits; text moved only, no entry edited (#774).
+
+## 2026-12-16 (one repo-scoped token per work order)
+
+### Changed
+
+- `scripts/gh-app-token.sh --repo owner/name` mints a fresh installation token whose request body names only that repository, refuses one expiring more than an hour (plus 2 minutes of clock skew) away, and neither reads nor writes the token cache, so the next run mints again. `scripts/run-work-order.sh` passes the order's repo. New cases in `scripts/test-gh-app-token.sh`; existing tests: none changed (#213).
+
+## 2026-12-16 (note Harden-Runner inheritance in changelog.yml)
+
+### Changed
+
+- `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pin set by the callee) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
 
 ## 2026-12-16 (factory proposes Size and done-checks)
 
@@ -286,6 +309,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Optional budget key `max_builds_per_cycle` (default 1, non-numbers 1) sets the build lane's `LOOP_CAP` in `refresh_counts` instead of the hard-coded 1. The main lane still reads `max_runs_per_loop`; day and week caps are unchanged. New `scripts/test-watch-build-cap.sh`; CI runs every `scripts/test-*.sh`, so no workflow change (#610).
+
+## 2026-12-14 (watcher conflict call site on the provider seam)
+
+### Changed
+
+- Tests and a comment only, no behaviour change (#406, part of #400). The watcher's `conflict` call site (the CHANGELOG.md merge-conflict resolver) was already routed through the provider seam on main by #617: it runs the adapter for `FACTORY_PROVIDER`, looked up in the home-repo clone with the target-repo checkout passed as `--workdir`, with role `builder` like `fix`. This change adds a comment at that call site in `scripts/watcher/watch.sh` and new cases in `scripts/test-watcher-provider.sh` that pin the routing. Existing tests: new cases added only, no assertion changed. `watch.new.sh` has no conflict call site and is untouched.
 
 ## 2026-12-08 (fix call site on the provider seam)
 

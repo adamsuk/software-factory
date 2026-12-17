@@ -179,8 +179,9 @@ oldest. The labels only reorder; an issue still has to be `factory:ready`
 (and pass focus, budgets and in-flight caps) to be built.
 
 Each flagged issue still goes through the stations
-([`stations/README.md`](stations/README.md)), and merging stays with the maintainer
-(`agents.merge: false`).
+([`stations/README.md`](stations/README.md)). Ordinary, non-protected `factory/` PRs may be
+merged by the factory agents (`agents.merge: true` since 2026-12-17); protected PRs stay with the
+maintainer.
 
 ### What the board needs
 
