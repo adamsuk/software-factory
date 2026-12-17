@@ -23,6 +23,10 @@
 # repository ({"repositories":["name"]}), the token must expire within an hour,
 # and it is neither read from nor written to the cache, so the next run mints
 # its own. Without --repo the legacy installation-wide, cached token is used.
+# --repo may repeat (#779) for a work order whose issue lives in another repo:
+# every name goes in the "repositories" array. All repos must share one owner
+# (one installation); a malformed name or a mixed-owner list warns and mints
+# nothing, never silently dropping a repo.
 #
 # The token is cached outside this repository, mode 0600, and reused until
 # FACTORY_GH_TOKEN_MIN_TTL seconds (default 300, a non-negative integer)
@@ -408,7 +412,7 @@ mint_token() {
   }
   data_args=()
   if [[ -n $scoped_repo ]]; then
-    data_args=(--header "Content-Type: application/json" --data "{\"repositories\":[\"${scoped_repo##*/}\"]}")
+    data_args=(--header "Content-Type: application/json" --data "{\"repositories\":[${repo_names}]}")
   fi
   http=$(curl \
     --silent \
@@ -470,6 +474,7 @@ app_id=${FACTORY_GH_APP_ID:-}
 installation_id=${FACTORY_GH_APP_INSTALLATION_ID:-}
 key_file=${FACTORY_GH_APP_KEY_FILE:-}
 scoped_repo=""
+repo_names=""
 data_args=()
 
 # Slug only. Must run before the token path's early exits so a configured
@@ -480,11 +485,27 @@ if [[ ${1:-} == --slug ]]; then
 fi
 
 if [[ ${1:-} == --repo ]]; then
-  scoped_repo=${2:-}
-  if [[ ! $scoped_repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-    warn "--repo is not owner/name; keeping the current gh login"
-    exit 0
-  fi
+  first_owner=""
+  while [[ ${1:-} == --repo ]]; do
+    r=${2:-}
+    if [[ ! $r =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+      warn "--repo is not owner/name; keeping the current gh login"
+      exit 0
+    fi
+    if [[ -z $first_owner ]]; then
+      first_owner=${r%%/*}
+      scoped_repo=$r
+    elif [[ ${r%%/*} != "$first_owner" ]]; then
+      warn "--repo values span different owners and need different installations; keeping the current gh login"
+      exit 0
+    fi
+    name=${r##*/}
+    case ",${repo_names}," in
+      *,\"${name}\",*) ;;
+      *) repo_names="${repo_names:+${repo_names},}\"${name}\"" ;;
+    esac
+    shift 2 || break
+  done
 fi
 
 if [[ -z $app_id ]]; then
