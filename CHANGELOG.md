@@ -6,6 +6,12 @@
 
 - `.github/workflows/changelog.yml` now carries a comment saying the job inherits Harden-Runner (audit mode, pin set by the callee) from the called gh-factory workflow, which a `uses:` job cannot add itself. Comment only: same `uses:` pin, permissions and triggers; no existing test assertion changed (#273).
 
+## 2026-12-16 (failed independent-review runs retry)
+
+### Fixed
+
+- `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
+
 ## 2026-12-16 (list Tessel in README)
 
 ### Changed
