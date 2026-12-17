@@ -5,10 +5,13 @@
 # builder and reviewer, and the issue label stays `factory`.
 agents:
   roles: [intake, builder, reviewer]
-  # Off since 2026-10-26: on the Free plan a private repo can't enforce required checks or branch
-  # protection, so the 'checks are green' merge rule is always met. Stays off until a ruleset enforces
-  # required checks and branch protection on main, not just until one exists.
-  merge: false
+  # Off from 2026-10-26: on the Free plan a private repo couldn't enforce required checks or branch
+  # protection, so the 'checks are green' merge rule was always met.
+  # On again from 2026-12-17, at the maintainer's request (#542: decision "yes" on 2026-12-08, once
+  # #152 and #209 closed; both are closed). The factory-main ruleset now enforces required checks,
+  # one approving review and code owner review on main. Ordinary, non-protected factory/ PRs only;
+  # protected PRs and ESCALATE verdicts stay with the maintainer (AGENTS.md sections 5, 6 and 10.4).
+  merge: true
   # CodeRabbit reviews PRs here (it reviewed #32; it hadn't on #29 to #31), so a merge also needs no
   # blocking CodeRabbit findings, plus PR Reviewer's review (AGENTS.md section 6).
   review_bot: coderabbit
@@ -21,7 +24,7 @@ agents:
 # .github/workflows/lint.yml (#155); install the same version locally (see README.md).
 # Station 04 (scripts/gate-issue.sh) reads these names, and they are the four checks the
 # factory-main ruleset requires, so `gh factory plan` shows no ruleset change (#323).
-# agents.merge stays false (see above).
+# agents.merge is true since 2026-12-17 (see above).
 required_checks:
   - ShellCheck
   - changelog / changelog
