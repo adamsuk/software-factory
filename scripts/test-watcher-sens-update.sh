@@ -158,6 +158,7 @@ ensure_work_clone() {
 }
 grok_job_available() { return 0; }
 mark_grok_job() { :; }
+# shellcheck disable=SC2329 # called indirectly by the sourced watcher (step_conflict_fallback)
 run_grok() {
   local dir=$5
   printf '# Changelog\n\n## 2026-12-17\n\n- pr entry\n\n## 2026-12-16\n\n- main entry\n\n## 2026-12-01\n\n- base\n' > "$dir/CHANGELOG.md"
