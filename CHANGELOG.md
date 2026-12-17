@@ -11,6 +11,12 @@
   maintainer. README and `stations/run-factory.md` no longer say merging stays with the maintainer, and
   `scripts/test-gh-app-token.sh` now asserts `merge: true`.
 
+## 2026-12-16 (list Tessel in README)
+
+### Changed
+
+- README.md's "How the pieces fit" table gains a Tessel row for `adamsuk/tessel` (private, enrolled 2026-12-13), after the Cue row. Docs only (#707).
+
 ## 2026-12-16 (root .gitignore)
 
 ### Fixed
