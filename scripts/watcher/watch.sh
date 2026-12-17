@@ -3646,7 +3646,10 @@ step_conflict_fallback() {
         continue
       fi
       if [[ ${GH_TOKEN:-} != ghs_* ]]; then
-        log "conflict fallback skip ${repo}#${pr}: sensitive PR needs the App token to push as the bot"
+        # No App token: the old hand-off, never a silent skip.
+        needs_scott "crconflict-sens-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}" \
+          "$(printf '%s\n' "${repo}#${pr} ${GATE_URL}" "Head ${GATE_SHA} is DIRTY against base ${GATE_BASE_SHA} and the PR is sensitive (${PR_SENS_WHY})." "The watcher has no App token to push as the bot, and CodeRabbit may not resolve conflicts on it. Needs a person.")" \
+          || true
         continue
       fi
     fi
@@ -3841,6 +3844,9 @@ step_sensitive_update() {
     fi
     if [[ ${GH_TOKEN:-} != ghs_* ]]; then
       log "sens update skip ${repo}#${pr}: needs the App token"
+      needs_scott "sensupd-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}" \
+        "$(printf '%s\n' "${repo}#${pr} ${GATE_URL}" "Head ${GATE_SHA} is BEHIND base ${GATE_BASE_SHA} and the PR is sensitive (${PR_SENS_WHY})." "The watcher has no App token to update it as the bot. Needs a person; a maintainer update would block approval (require_last_push_approval).")" \
+        || true
       continue
     fi
     marker="sensupd-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}"

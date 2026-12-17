@@ -12,6 +12,8 @@
   required checks; other conflicts name the files and warn that a maintainer push blocks approval
   (`require_last_push_approval`). One update per head and base pair, and the PR's own files outside
   `CHANGELOG.md` must be byte-identical after an update or the push is refused. The new head is reviewed again.
+  Without the App token (`GH_TOKEN` not `ghs_*`) a sensitive PR is handed to the maintainer as before (same
+  `crconflict-sens-...` needs-scott key for DIRTY) instead of being skipped.
   New `scripts/test-watcher-sens-update.sh`; the maintainer must add it to `agents.test_command`.
 
 ## 2026-12-17 (agent merges on)

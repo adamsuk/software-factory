@@ -122,6 +122,7 @@ step_sensitive_update
 T_MERGE=BEHIND; GH_TOKEN=ghp_person
 step_sensitive_update
 (( $(nupdates) == 0 )) || fail "updated without the App token"
+grep -q 'no App token' "$NEEDS" || fail "BEHIND without the App token was skipped silently"
 GH_TOKEN=ghs_apptoken
 
 # --- DIRTY: CHANGELOG-only resolve and others, with real git ---
@@ -202,5 +203,17 @@ start=$(dirty_head)
 step_conflict_fallback
 [[ $(dirty_head) == "$start" ]] || fail "group A non-CHANGELOG conflict was pushed"
 grep -q 'pr_file.txt' "$NEEDS" || fail "group A needs-scott did not name the file"
+
+# No App token: the old needs-scott hand-off with the same key, no push.
+for grp in "A|none|n|modified\ttests/test_pr.py" "B|PASS|y|modified\tAGENTS.md"; do
+  IFS='|' read -r _ ir prot files <<< "$grp"
+  mk_repo; reset_state; GH_TOKEN=ghp_person
+  T_IR=$ir T_PROT=$prot T_FILES=$'modified\tCHANGELOG.md\n'"$(printf "%b" "$files")"
+  start=$(dirty_head)
+  step_conflict_fallback
+  [[ $(dirty_head) == "$start" ]] || fail "pushed without the App token"
+  [[ -e ${STATE}/crconflict-sens-$(repo_slug "$REPO")-7-${H}-${B} ]] || fail "no crconflict-sens hand-off without the App token"
+done
+GH_TOKEN=ghs_apptoken
 
 printf 'PASS: test-watcher-sens-update\n'
