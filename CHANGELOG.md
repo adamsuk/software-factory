@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-16 (list Tessel in README)
+
+### Changed
+
+- README.md's "How the pieces fit" table gains a Tessel row for `adamsuk/tessel` (private, enrolled 2026-12-13), after the Cue row. Docs only (#707).
+
 ## 2026-12-16 (root .gitignore)
 
 ### Fixed
