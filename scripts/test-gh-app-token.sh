@@ -1043,5 +1043,28 @@ printf '%s\n' "$skew_now" > "$tmpdir/now"
 got4=$(bash "$helper" --repo acme/widgets 2>/dev/null) || fail "scoped token at about now+3600 was refused"
 [[ $got4 == ghs_skewed ]] || fail "scoped token with small clock skew was not accepted"
 
+# Several --repo values (#779): one request lists every name.
+printf '%s\n' "$expires_at" > "$tmpdir/expires"
+printf '%s\n' "ghs_multi" > "$tmpdir/token"
+printf '%s\n' "$((expires_epoch - 3000))" > "$tmpdir/now"
+n0=$(curl_count)
+got5=$(bash "$helper" --repo acme/widgets --repo acme/tracker 2>/dev/null) || fail "multi-repo mint failed"
+[[ $got5 == ghs_multi ]] || fail "multi-repo mint returned the wrong token"
+grep -F -q -x '{"repositories":["widgets","tracker"]}' "$tmpdir/calls/$((n0 + 1))/args" \
+  || fail "multi-repo body does not list both names"
+# The same repo twice is listed once.
+bash "$helper" --repo acme/widgets --repo acme/widgets >/dev/null 2>&1 || fail "duplicate repo mint failed"
+grep -F -q -x '{"repositories":["widgets"]}' "$tmpdir/calls/$((n0 + 2))/args" \
+  || fail "duplicate repo was listed twice"
+# A malformed name, or different owners, mint nothing and warn.
+n1=$(curl_count)
+got6=$(bash "$helper" --repo acme/widgets --repo 'bad name' 2>"$tmpdir/stderr6") || true
+[[ -z $got6 ]] || fail "malformed second repo still minted"
+grep -q 'not owner/name' "$tmpdir/stderr6" || fail "no warning for malformed second repo"
+got7=$(bash "$helper" --repo acme/widgets --repo other/tracker 2>"$tmpdir/stderr7") || true
+[[ -z $got7 ]] || fail "mixed owners still minted"
+grep -q 'different owners' "$tmpdir/stderr7" || fail "no warning for mixed owners"
+[[ $(curl_count) == "$n1" ]] || fail "rejected repo lists called the token endpoint"
+
 [[ ! -e $HOME/.config/gh ]] || fail "a test used gh config"
 echo "ok  gh-app-token"
