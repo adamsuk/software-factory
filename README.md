@@ -49,6 +49,7 @@ when the audit ran.
 | Viva: research site and personal map | [adamsuk/viva](https://github.com/adamsuk/viva) | public, enrolled 2026-11-23 |
 | Viva agent skills (`viva`, `viva-assess`) | [adamsuk/viva-skills](https://github.com/adamsuk/viva-skills) | public, enrolled 2026-11-23 |
 | Cue: local audio-to-notes cue tool | [adamsuk/cue](https://github.com/adamsuk/cue) | private, enrolled 2026-12-14 |
+| Tessel: school class-membership tool | [adamsuk/tessel](https://github.com/adamsuk/tessel) | private, enrolled 2026-12-13 |
 | Agents | Grok Bot: Issue Shipper, PR Reviewer, Signal Issues, Research Scout | — |
 
 A backlog issue in this repo names one target repository. Issue Shipper does
