@@ -2502,7 +2502,10 @@ pr_files_snapshot() {
   files=$(fetch_files "$repo" "$pr") || return 1
   while IFS=$'\t' read -r status filename previous; do
     [[ -n ${filename:-} && $filename != CHANGELOG.md ]] || continue
-    printf '%s %s\n' "$filename" "$(git -C "$dir" rev-parse -q --verify "${ref}:${filename}" 2>/dev/null || echo missing)"
+    # ref "INDEX" reads the stage-0 blob (git rev-parse :<path>).
+    local spec="${ref}:${filename}"
+    [[ $ref == INDEX ]] && spec=":${filename}"
+    printf '%s %s\n' "$filename" "$(git -C "$dir" rev-parse -q --verify "$spec" 2>/dev/null || echo missing)"
   done < "$files" | sort
 }
 
@@ -3712,9 +3715,6 @@ step_conflict_fallback() {
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
     git -C "$dir" checkout -B "$GATE_BRANCH" "origin/${GATE_BRANCH}" || { log "checkout failed ${repo}#${pr}"; continue; }
     before=""
-    if [[ -n $sens_grp ]]; then
-      before=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr") || { log "snapshot failed ${repo}#${pr}"; continue; }
-    fi
     rc=0
     git -C "$dir" merge --no-edit origin/main || rc=$?
     if (( rc == 0 )); then
@@ -3728,6 +3728,15 @@ step_conflict_fallback() {
         abort_merge "$dir" "$GATE_BRANCH"
         log "defer changelog resolve ${repo}#${pr}"
         continue
+      fi
+      if [[ -n $sens_grp ]]; then
+        # Snapshot the auto-merged result (index stage 0) before the resolver
+        # runs, so a clean auto-merge of a file main also changed is not a diff (#778).
+        before=$(pr_files_snapshot "$dir" INDEX "$repo" "$pr") || {
+          abort_merge "$dir" "$GATE_BRANCH"
+          log "snapshot failed ${repo}#${pr}"
+          continue
+        }
       fi
       local prompt="${STATE}/prompt-conflict-${slug}-${pr}.txt"
       {
