@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-16 (writable stations work in a fresh clone)
+## 2026-12-17 (writable stations work in a fresh clone)
 
 ### Fixed
 
