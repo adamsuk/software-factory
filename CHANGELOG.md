@@ -6,6 +6,22 @@
 
 - The watcher now repairs one narrow Dependabot failure: a PR whose only failing required check fails because a test or baseline file pins the exact SHA the PR replaces. New `scripts/dependabot-pin.sh` confirms through the GitHub API that the PR's new SHA is the commit of the tag in the PR's version comment, then swaps that pin (and nothing else) in a test or baseline file and commits it as `software-factory-line[bot]`; `step_dependabot_triage` pushes it with a normal push. A tag/SHA mismatch, a second failing check, a pin outside test or baseline files, or no version comment leaves the PR to the existing triage and maintainer report, unchanged. New offline `scripts/test-watcher-dependabot-pin.sh` (matching pin, mismatch, unrelated failure). Touches watcher code (`scripts/watcher/**`), a protected path (AGENTS.md section 5), so it needs the maintainer's approval; `agents.test_command` in `.github/factory.yml` is unchanged and the `tests` job picks the new script up by glob (#692).
 
+## 2026-12-17
+
+### Added
+
+- `scripts/watcher/watch.sh`: the watcher keeps sensitive PRs up to date with `main` as the App bot (#773).
+  Group A (sensitive only through test files) is treated like an ordinary PR whatever its verdict: BEHIND is
+  updated via `update-branch` with `expected_head_sha`, DIRTY with only `CHANGELOG.md` conflicting goes to the
+  CHANGELOG-only Grok resolve, any other conflict records needs-scott naming the files. No CodeRabbit commands.
+  Group B (protected path, CI file, lockfile) is handled only on an independent PASS for the head with green
+  required checks; other conflicts name the files and warn that a maintainer push blocks approval
+  (`require_last_push_approval`). One update per head and base pair, and the PR's own files outside
+  `CHANGELOG.md` must be byte-identical after an update or the push is refused. The new head is reviewed again.
+  Without the App token (`GH_TOKEN` not `ghs_*`) a sensitive PR is handed to the maintainer as before (same
+  `crconflict-sens-...` needs-scott key for DIRTY) instead of being skipped.
+  New `scripts/test-watcher-sens-update.sh`; the maintainer must add it to `agents.test_command`.
+
 ## 2026-12-17 (agent merges on)
 
 ### Changed
