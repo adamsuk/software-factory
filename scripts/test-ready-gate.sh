@@ -611,6 +611,35 @@ assert_status 7
 [[ "$(edits)" -eq 0 ]] || fail "review-issue moved labels on an unreadable gate"
 pass
 
+# --- --status-file (#629) ----------------------------------------------------
+
+tname="status-file-gives-the-live-verdicts-without-calling-pr-status"
+reset
+for scenario in green failing no-threads-but-no-pass; do
+  reset
+  case "$scenario" in
+    failing) printf '%s' '[{"name":"lint","bucket":"pass"},{"name":"tests","bucket":"fail"}]' > "$GH_DIR/checks.json" ;;
+    no-threads-but-no-pass) COMMENTS='[]'; write_view ;;
+  esac
+  run_gate
+  live_status=$status
+  live_out=$(cat "$stdout_file")
+  sf=$root/status-${scenario}.txt
+  "$here/pr-status.sh" "$REPO" > "$sf" 2> /dev/null || fail "$scenario: pr-status.sh failed"
+  run_gate --status-file "$sf"
+  [[ "$status" -eq "$live_status" ]] || fail "$scenario: live exit $live_status, status-file exit $status"
+  [[ "$(cat "$stdout_file")" == "$live_out" ]] || fail "$scenario: stdout differs from live"
+  # pr-status.sh reads `pr checks` and the status GraphQL query; neither may run.
+  if tr '\037' ' ' < "$log" | grep -q '^pr checks'; then
+    fail "$scenario: --status-file still called pr-status.sh (pr checks)"
+  fi
+done
+# A status file that does not list the pull request fails closed, like live.
+printf '' > "$root/status-empty.txt"
+run_gate --status-file "$root/status-empty.txt"
+assert_status 7
+pass
+
 # --- the watcher wiring and board-sync --------------------------------------
 
 # One script, two lanes (#520): watch.new.sh is a wrapper.

@@ -3,11 +3,17 @@
 # or pushes.
 #
 # Usage: scripts/ready-gate.sh --repo OWNER/REPO --pr N [--sha SHA] [--ir-result FILE]
+#                              [--status-file FILE]
 #   --sha SHA        The head the caller believes it is judging (7 to 40 hex
 #                    characters). If the pull request head has moved, the gate
 #                    refuses. The gate always reads the current head itself.
 #   --ir-result FILE The watcher's per-head ireview-result-...-<sha>.json. Its
 #                    verdict counts as the independent review when it is PASS.
+#   --status-file FILE  Output of `scripts/pr-status.sh OWNER/REPO` the caller
+#                    already read (the watcher reads it once per repo per
+#                    cycle). Condition 3 uses it instead of calling
+#                    pr-status.sh; the verdicts are the same. Without it the
+#                    gate reads live, as before.
 #
 # Exit 0 only when every condition holds on the pull request's current head:
 #   1. An independent-review PASS is recorded for that exact head SHA: the
@@ -30,7 +36,7 @@ set -euo pipefail
 die() { echo "ready-gate: $2" >&2; exit "$1"; }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo=""; pr=""; want_sha=""; ir_file=""
+repo=""; pr=""; want_sha=""; ir_file=""; status_file=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -38,7 +44,8 @@ while [[ $# -gt 0 ]]; do
     --pr) [[ $# -ge 2 ]] || die 2 "missing value for --pr"; pr="$2"; shift 2 ;;
     --sha) [[ $# -ge 2 ]] || die 2 "missing value for --sha"; want_sha="$2"; shift 2 ;;
     --ir-result) [[ $# -ge 2 ]] || die 2 "missing value for --ir-result"; ir_file="$2"; shift 2 ;;
-    --help | -h) sed -n '2,28p' "$0"; exit 0 ;;
+    --status-file) [[ $# -ge 2 ]] || die 2 "missing value for --status-file"; status_file="$2"; shift 2 ;;
+    --help | -h) sed -n '2,34p' "$0"; exit 0 ;;
     *) die 2 "unknown argument: $1" ;;
   esac
 done
@@ -150,7 +157,11 @@ while :; do
 done
 
 # 3. Required checks, by the same rule as pr-status.sh.
-status_out=$("$here/pr-status.sh" "$repo") || die 7 "could not read checks for ${repo}#${pr}"
+if [[ -n "$status_file" ]]; then
+  status_out=$(cat "$status_file") || die 7 "could not read the status file for ${repo}#${pr}"
+else
+  status_out=$("$here/pr-status.sh" "$repo") || die 7 "could not read checks for ${repo}#${pr}"
+fi
 status_line=$(printf '%s\n' "$status_out" | grep -F "${repo}#${pr} " | head -n 1 || true)
 [[ -n "$status_line" ]] || die 7 "${repo}#${pr} is not among the open pull requests"
 status_head=$(printf '%s' "$status_line" | sed -n 's/.* head=\([0-9a-f]*\) .*/\1/p')
