@@ -3614,7 +3614,7 @@ step_cr_fix_comment() {
 # 1 when it left the PR untouched (the merge is aborted and the existing paths
 # report it as before).
 try_changelog_autoresolve() {
-  local repo=$1 pr=$2 branch=$3 sha=$4 base_sha=$5
+  local repo=$1 pr=$2 branch=$3 sha=$4 base_sha=$5 sens=${6:-0}
   local slug dir helper d tmp rc=0 conflicts
   slug=$(repo_slug "$repo")
   [[ -e ${STATE}/clauto-refused-${slug}-${pr}-${sha}-${base_sha} ]] && return 1
@@ -3623,6 +3623,10 @@ try_changelog_autoresolve() {
   [[ -x $helper ]] || { log "changelog autoresolve: helper missing"; return 1; }
   dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; return 1; }
   git -C "$dir" checkout -B "$branch" "origin/${branch}" >/dev/null 2>&1 || return 1
+  local before="" after=""
+  if (( sens )); then
+    before=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr") || return 1
+  fi
   rc=0
   git -C "$dir" merge --no-edit origin/main >/dev/null 2>&1 || rc=$?
   if (( rc == 0 )); then
@@ -3649,6 +3653,14 @@ try_changelog_autoresolve() {
       || ! git -C "$dir" commit -q -m "Merge origin/main into ${branch} (keep both CHANGELOG entries)"; then
     abort_merge "$dir" "$branch"
     return 1
+  fi
+  if (( sens )); then
+    after=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr" || echo changed)
+    if [[ $after != "$before" ]]; then
+      log "changelog autoresolve ${repo}#${pr}: would change the PR's own files; not pushed"
+      git -C "$dir" reset --hard "origin/${branch}" >/dev/null 2>&1 || true
+      return 1
+    fi
   fi
   if git -C "$dir" push origin "$branch"; then
     note "pushed changelog merge for ${repo}#${pr} (deterministic)"
@@ -3690,9 +3702,11 @@ step_conflict_fallback() {
     # resolution first (#705). A refusal falls through to the paths below.
     # A group B sensitive PR without an independent PASS + green is never
     # touched by the watcher, so it skips the deterministic push too.
+    local auto_sens=0
+    pr_sensitive_group "$repo" "$pr" && auto_sens=1
     if (( ! DRY )) && safe_branch "$GATE_BRANCH" \
-        && ! { pr_sensitive_group "$repo" "$pr" && [[ $PR_SENS_GROUP == B ]] && ! gate_pass_green; } \
-        && try_changelog_autoresolve "$repo" "$pr" "$GATE_BRANCH" "$GATE_SHA" "$GATE_BASE_SHA"; then
+        && ! { (( auto_sens )) && [[ $PR_SENS_GROUP == B ]] && ! gate_pass_green; } \
+        && try_changelog_autoresolve "$repo" "$pr" "$GATE_BRANCH" "$GATE_SHA" "$GATE_BASE_SHA" "$auto_sens"; then
       continue
     fi
     marker="${STATE}/crconflict-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}"
