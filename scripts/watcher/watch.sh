@@ -3688,7 +3688,10 @@ step_conflict_fallback() {
     fi
     # Ordinary and sensitive PRs alike: try the deterministic CHANGELOG-only
     # resolution first (#705). A refusal falls through to the paths below.
+    # A group B sensitive PR without an independent PASS + green is never
+    # touched by the watcher, so it skips the deterministic push too.
     if (( ! DRY )) && safe_branch "$GATE_BRANCH" \
+        && ! { pr_sensitive_group "$repo" "$pr" && [[ $PR_SENS_GROUP == B ]] && ! gate_pass_green; } \
         && try_changelog_autoresolve "$repo" "$pr" "$GATE_BRANCH" "$GATE_SHA" "$GATE_BASE_SHA"; then
       continue
     fi
