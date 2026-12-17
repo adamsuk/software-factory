@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-16 (watcher fixes a Dependabot pinned-SHA failure)
+## 2026-12-17 (watcher fixes a Dependabot pinned-SHA failure)
 
 ### Added
 
