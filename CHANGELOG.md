@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-16 (failed independent-review runs retry)
+
+### Fixed
+
+- `scripts/watcher/watch.sh`: an independent-review run with missing or unparseable output (including the provider usage-limit message) is now a failed run, not an ESCALATE verdict. It posts no PR comment and is retried on a later cycle, up to 3 attempts per head; after the third the maintainer is told once and that head is not retried. Real ESCALATE verdicts are unchanged. New `scripts/test-watcher-review-retry.sh`; the one assertion pair in `scripts/test-ir-verdict-parse.sh` that expected the old "Review did not return a usable verdict." ESCALATE text now expects a failed run (maintainer-approved 2026-12-14) (#702).
+
 ## 2026-12-16 (list Tessel in README)
 
 ### Changed
