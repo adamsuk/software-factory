@@ -453,7 +453,8 @@ here).
   and ask (decision point).
 - **PASS** → this is the natural end of what this playbook does on its own.
   **Always** stop and ask before approving or merging (decision point) —
-  this repo sets `agents.merge: false` everywhere, and approving/merging
+  this repo set `agents.merge: false` everywhere until 2026-12-17 (now `true` for ordinary,
+  non-protected `factory/` PRs), and approving/merging
   as an agent has been hard-blocked experimentally in at least one harness
   (Claude Code's auto-mode classifier) regardless of settings, which is
   reason enough to treat it as off-limits for automation here on
@@ -490,7 +491,7 @@ template for each:
 | Gate `retry`, attempt == 3 or protected | "<PR> has exhausted its fix-loop budget / needs a protected-path fix. The maintainer must act (AGENTS.md §4/§5)." | Acknowledge, I'll take it from here / Something else |
 | Review FIX, substantive/protected | "<PR> needs a fix that <reason it's not safe to auto-apply>." | I'll apply it myself / Hand it to a builder run / Skip for now |
 | Review ESCALATE | "Reviewer escalated <PR>: <stated reason>." | Tell me more / I'll look at it myself / Something else |
-| Review PASS | "<PR> passed review, all checks green. Ready to merge, but that's your call (agents.merge: false)." | Approve & merge it yourself now / I'll handle it later / Reopen as the bot first (see below) |
+| Review PASS | "<PR> passed review, all checks green. Ready to merge: an ordinary `factory/` PR may be merged under AGENTS.md §6 (agents.merge: true); a protected PR is your call." | Approve & merge it yourself now / I'll handle it later / Reopen as the bot first (see below) |
 | PASS, but PR author == your own `gh` login | same as above, plus the self-approval wrinkle | Reopen as the bot so I can approve it myself / Approve with a different account / Leave it for later |
 | Cross-repo merge, issue needs closing | "<PR> merged. #N (cross-repo, `Refs`) needs closing by hand per AGENTS.md §2." | Close it now with a link / I'll do it myself / Leave it open for now |
 
