@@ -94,6 +94,21 @@ out=$(run pair 0 '
 [[ $(posts "$work/pair.gh.log") == 0 ]] || fail "resume pair posted"
 pass
 
+tname="no login: the resume pair records both resume and review in needs-scott"
+needs="$work/pair/needs-scott.md"
+[[ $(grep -c '^## .* crtrigger-acme_software-factory-9-resume$' "$needs") == 1 ]] || fail "pair did not record resume once"
+[[ $(grep -c '^## .* crtrigger-acme_software-factory-9-review$' "$needs") == 1 ]] || fail "pair did not record review once"
+pass
+
+tname="no login: autopilot stop is skipped quietly with no marker"
+out=$(run stop 0 '
+  touch "$STATE/crautopilot-acme_software-factory-5"
+  rc=0; comment_pr acme/software-factory 5 "@coderabbitai autopilot stop" crautostop-test || rc=$?; echo "rc=$rc"')
+[[ $out == *"rc=2"* ]] || fail "autopilot stop returned: $out"
+[[ ! -e $work/stop/state/crautostop-test ]] || fail "autopilot stop wrote its marker"
+! grep -q 'autopilot stop failed' "$work/stop.err" || fail "skip logged as autopilot stop failed"
+pass
+
 tname="personal login: triggers post without the App token, as before"
 out=$(run login 1 '
   rc=0; comment_pr acme/software-factory 7 "@coderabbitai review" "" || rc=$?; echo "rc=$rc"')

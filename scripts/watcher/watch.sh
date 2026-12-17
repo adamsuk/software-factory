@@ -2838,6 +2838,13 @@ post_cr_resume_pair() {
   fi
   crc=0
   comment_pr "$repo" "$pr" '@coderabbitai resume' "" || crc=$?
+  if (( crc == 2 )); then
+    # Bot-only host: the review command never runs, so record it too.
+    if ! cr_personal_login; then
+      cr_trigger_skip "$repo" "$pr" '@coderabbitai review'
+    fi
+    return 2
+  fi
   if (( crc != 0 )); then
     return "$crc"
   fi
@@ -2875,8 +2882,11 @@ step_cr_autopilot() {
     fi
     if pr_is_sensitive "$repo" "$pr"; then
       if [[ -e ${STATE}/crautopilot-${slug}-${pr} ]]; then
-        comment_pr "$repo" "$pr" '@coderabbitai autopilot stop' "crautostop-${slug}-${pr}" \
-          || log "autopilot stop failed ${repo}#${pr}"
+        crc=0
+        comment_pr "$repo" "$pr" '@coderabbitai autopilot stop' "crautostop-${slug}-${pr}" || crc=$?
+        if (( crc == 1 )); then
+          log "autopilot stop failed ${repo}#${pr}"
+        fi
       else
         log "autopilot skip ${repo}#${pr}: sensitive (${PR_SENS_WHY}); Grok fix path only"
       fi
