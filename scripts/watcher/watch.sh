@@ -28,8 +28,9 @@
 # most 6 times per UTC day (state/plan-count-YYYY-MM-DD).
 # LANE (default main) chooses the process. LANE=build is a second watcher:
 # lock file watch-build.lock, log file watch-build.log, and a [build] prefix
-# on each log line. It does not write status.md. Each cycle keeps the 180s
-# sleep and the Europe/London working-hours window (FACTORY_WATCH_HOURS, default 07-24), and runs only collect_issues
+# on each log line. It does not write status.md. Each cycle keeps the cycle
+# sleep and the working-hours window (FACTORY_WATCH_SLEEP, FACTORY_WATCH_HOURS
+# and FACTORY_WATCH_TZ, set in factory-env.sh), and runs only collect_issues
 # and step_build. It still honours PAUSE and re-reads DAY_CAP and WEEK_CAP
 # from the budget file and the ledger. Its LOOP_CAP is 1 build per cycle.
 # LANE=main skips step_build while watch-build.lock is held (flock -n) and
@@ -378,7 +379,7 @@ refresh_clock() {
   local dow
   dow=$(date -u +%u)
   WEEK_START=$(date -u -d "$((dow - 1)) days ago" +%Y-%m-%d)
-  LONDON_NOW=$(TZ=Europe/London date '+%Y-%m-%d %H:%M %Z')
+  LONDON_NOW=$(TZ=$(factory_watch_tz) date '+%Y-%m-%d %H:%M %Z')
 }
 
 refresh_counts() {
@@ -401,9 +402,12 @@ refresh_counts() {
   fi
   RUNS_WEEK=$(count_ledger "$count_from" "$TODAY_UTC")
   RUNS_TODAY=$(count_ledger "$TODAY_UTC" "$TODAY_UTC")
-  # One build per build-lane cycle. Day and week caps still come from the budget.
+  # The build lane takes .max_builds_per_cycle (default 1, non-numbers 1)
+  # instead of .max_runs_per_loop. Builds stay serial. Day and week caps still
+  # come from the budget.
   if [[ $LANE == build ]]; then
-    LOOP_CAP=1
+    LOOP_CAP=$(jq -r '.max_builds_per_cycle // 1' "$BUDGET" 2>/dev/null || echo 1)
+    [[ $LOOP_CAP =~ ^[0-9]+$ ]] || LOOP_CAP=1
   fi
 }
 
@@ -4202,6 +4206,10 @@ step_independent_review() {
       continue
     fi
     marker="${STATE}/ireview-${slug}-${pr}-${GATE_SHA}"
+    if ir_attempts_exhausted "$repo" "$pr" "$GATE_SHA"; then
+      log "independent review ${repo}#${pr} ${GATE_SHORT}: ${IR_MAX_ATTEMPTS} failed attempts; not retrying this head"
+      continue
+    fi
     if [[ -e $marker ]]; then
       log "independent review ${repo}#${pr} ${GATE_SHORT}: started earlier but left no result; not rerunning"
       continue
@@ -4258,21 +4266,57 @@ step_independent_review() {
       continue
     fi
     (( ir_rc != 0 )) && log "independent review grok rc=${ir_rc} ${repo}#${pr}"
-    ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA"
+    if ! ir_save_result "$GROK_LAST_OUT" "$result_file" "$GATE_SHA" strict; then
+      # A failed run is not a verdict: no result, no comment, retry next cycle.
+      rm -f "$marker" "$result_file"
+      ir_record_failure "$repo" "$pr" "$GATE_SHA"
+      continue
+    fi
     ir_post_comment "$repo" "$pr" "$GATE_SHA" || log "independent review comment failed ${repo}#${pr}"
     note "independent review ${repo}#${pr} $(jq -r '.verdict' "$result_file") head ${GATE_SHORT}"
     continue
   done
 }
 
-# $1 grok JSON, $2 result file, $3 sha. Writes a verdict object.
+IR_MAX_ATTEMPTS=3
+
+ir_fail_file() {
+  printf '%s/ireview-fails-%s-%s-%s' "$STATE" "$(repo_slug "$1")" "$2" "$3"
+}
+
+# $1 repo, $2 pr, $3 sha. True when the head has used all its attempts.
+ir_attempts_exhausted() {
+  local f n=0
+  f=$(ir_fail_file "$1" "$2" "$3")
+  [[ -f $f ]] && n=$(tr -cd '0-9' < "$f")
+  (( ${n:-0} >= IR_MAX_ATTEMPTS ))
+}
+
+# Counts one failed review run for the head. The third failure tells the
+# maintainer once (the count never goes past the cap, so it cannot repeat).
+ir_record_failure() {
+  local f n=0
+  f=$(ir_fail_file "$1" "$2" "$3")
+  [[ -f $f ]] && n=$(tr -cd '0-9' < "$f")
+  n=$(( ${n:-0} + 1 ))
+  (( n > IR_MAX_ATTEMPTS )) && return 0
+  printf '%s\n' "$n" > "$f"
+  log "independent review run failed ${1}#${2} head ${3:0:7}: attempt ${n}/${IR_MAX_ATTEMPTS}"
+  if (( n == IR_MAX_ATTEMPTS )); then
+    notify_event needs-scott "independent review of ${1}#${2} head ${3:0:7} returned no usable verdict ${IR_MAX_ATTEMPTS} times; not retrying this head" || true
+  fi
+}
+
+# $1 grok JSON, $2 result file, $3 sha, $4 "strict" (optional). Writes a verdict
+# object. With strict, returns 1 and writes nothing when the output has no
+# usable verdict (a failed run).
 # Structured output wins. Otherwise the last PASS, FIX, or ESCALATE object
 # in .text (or .result), including several JSON values or trailing text.
 # Then a final VERDICT line, or a final line that is exactly PASS, FIX, or
-# ESCALATE. Unparseable output becomes ESCALATE and records the grok path
-# in raw. The grok file is not rewritten.
+# ESCALATE. Unparseable output: strict is a failed run (return 1, no result
+# file); otherwise ESCALATE with the grok path in raw. The grok file is not rewritten.
 ir_save_result() {
-  local out=$1 dest=$2 sha=$3 obj v
+  local out=$1 dest=$2 sha=$3 strict=${4:-} obj v
   obj=$(jq -c '
     def obj_of($x):
       if ($x | type) == "object" then $x
@@ -4325,6 +4369,9 @@ ir_save_result() {
       end
   ' "$out" 2>/dev/null || true)
   if [[ -z $obj || $obj == null ]]; then
+    # Strict (the review loop): a failed run, no result file. Otherwise the
+    # legacy ESCALATE fallback that records the grok path in raw.
+    [[ $strict == strict ]] && return 1
     obj=$(jq -nc --arg raw "$out" '{verdict:"ESCALATE",summary:"Independent review output was missing or not parseable.",agreed_behaviour:"not available",checks_ran:"not available",unasked_behaviour:"not available",blast_radius:"not available",fix:[],dismissed:[],escalate:["Review did not return a usable verdict."],raw:$raw}')
   fi
   v=$(jq -r '.verdict | tostring | ascii_upcase' <<< "$obj")
@@ -4411,6 +4458,48 @@ ir_build_pack() {
     git -C "$dir" --no-pager diff "$mb" "$GATE_SHA" | head -c 150000
     printf '\n[end of diff; if it looks cut off, run git diff %s %s -- <path> for the rest]\n' "$mb" "$GATE_SHA"
   } > "$pack"
+}
+
+# Locate scripts/gate-issue.sh: beside the flat live copy, or in the repo tree.
+gate_issue_script() {
+  local dir candidate
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  for candidate in "${dir}/gate-issue.sh" "${dir}/../gate-issue.sh"; do
+    if [[ -f $candidate && -r $candidate ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Record a red required check before the CI fix path (#227). Writes a minimal
+# work order (repo, issue, branch, attempt) and runs gate-issue.sh on it, which
+# writes <order>.red-record ("<name> <new|seen-before> maintainer"). Returns 1
+# only when the result is blocked and every recorded red check is seen-before:
+# the same failure already had a fix, so no other fix starts. Anything else
+# (new failure, gate-issue unavailable or failing, branch not factory/<N>-*)
+# returns 0 and the fix path goes on. The 3-round cap is checked by the caller.
+# Args: repo branch attempt slug pr
+record_red_check() {
+  local repo=$1 branch=$2 attempt=$3 slug=$4 pr=$5
+  local issue script order out rec
+  [[ $branch =~ ^factory/([0-9]+)- ]] || return 0
+  issue=${BASH_REMATCH[1]}
+  script=$(gate_issue_script) || { log "red record skip ${repo}#${pr}: gate-issue.sh not found"; return 0; }
+  order="${STATE}/redorder-${slug}-${pr}.md"
+  printf '%s\n' "---" "repo: ${repo}" "issue: ${issue}" "issue_repo: ${repo}" \
+    "branch: ${branch}" "attempt: ${attempt}" "---" > "$order"
+  out=$(bash "$script" "$order" 2>>"${STATE}/gate-issue.err") || {
+    log "red record skip ${repo}#${pr}: gate-issue.sh failed"
+    return 0
+  }
+  rec="${order}.red-record"
+  log "red record ${repo}#${pr}: gate-issue ${out}"
+  if [[ $out == blocked && -s $rec ]] && ! grep -q ' new ' "$rec"; then
+    return 1
+  fi
+  return 0
 }
 
 step_fix_fallback() {
@@ -4541,6 +4630,10 @@ step_fix_fallback() {
     if (( DRY )); then
       note "DRY-RUN would grok-fix (${mode}$( (( sens )) && echo ", scoped to the PR's own files")) ${repo}#${pr} head ${GATE_SHORT} round $((rounds + 1))/3, then commit, push, and comment @coderabbitai full review"
       mark_grok_job "$repo" "$pr" 1
+      continue
+    fi
+    if [[ $mode == ci ]] && ! record_red_check "$repo" "$GATE_BRANCH" "$((rounds + 1))" "$slug" "$pr"; then
+      log "fix fallback skip ${repo}#${pr}: same failing check as a fix already tried (seen-before)"
       continue
     fi
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
@@ -4674,13 +4767,22 @@ step_fix_fallback() {
 # factory:* label, is not counted. Summed over REPOS. Caller holds
 # build-claim.lock. Returns 1 if a list fails.
 count_open_in_flight() {
-  local repo tmp line
+  local repo tmp line lbl part parts
   local total=0 building=0 gate=0 review=0 merge=0
   local n_total n_building n_gate n_review n_merge
   for repo in "${REPOS[@]}"; do
     tmp=$(mktemp "${TMPDIR:-/tmp}/in-flight.XXXXXX") || return 1
-    if ! timeout 60 gh issue list -R "$repo" --state open --limit 300 \
-        --json number,state,labels >"$tmp" 2>/dev/null; then
+    # One server-side query per in-flight label, so the count does not depend
+    # on how many unrelated issues are open. Merge and dedupe by number: an
+    # issue with two in-flight labels appears in two lists. Any failure fails
+    # closed.
+    parts=()
+    for lbl in factory:building factory:gate factory:review factory:merge; do
+      part=$(timeout 60 gh issue list -R "$repo" --state open --label "$lbl" \
+          --limit 5000 --json number,state,labels 2>/dev/null) || { rm -f "$tmp"; return 1; }
+      parts+=("$part")
+    done
+    if ! printf '%s\n' "${parts[@]}" | jq -s 'add | unique_by(.number)' >"$tmp" 2>/dev/null; then
       rm -f "$tmp"
       return 1
     fi
@@ -4710,6 +4812,66 @@ count_open_in_flight() {
     merge=$((merge + n_merge))
   done
   printf '%s %s %s %s %s' "$total" "$building" "$gate" "$review" "$merge"
+}
+
+# Requeue orphaned factory:building issues (#662). A restart mid-build leaves
+# the issue labelled factory:building with nothing building it. Run once at
+# build-lane startup, so no build is running in this process. Under
+# build-claim.lock, an open factory:building issue in REPOS is orphaned when no
+# open PR in REPOS comes from a factory/<num>-* branch and no open PR body
+# closes or references it (#N in the same repo, or owner/repo#N). Anything else
+# (for example an approved fix round on an open PR) is left alone. If a list
+# fails nothing is requeued. DRY only logs.
+requeue_orphaned_building() {
+  local repo prs_all="[]" tmp issues num r hit
+  mkdir -p "$STATE"
+  {
+    if ! flock -w 180 6; then
+      log "orphan check: build claim lock failed"
+      return 0
+    fi
+    for r in "${REPOS[@]}"; do
+      tmp=$(timeout 60 gh pr list -R "$r" --state open --limit 300 \
+        --json number,headRefName,body 2>/dev/null) || {
+        log "orphan check: could not list PRs in ${r}; skipping"
+        return 0
+      }
+      prs_all=$(jq -c --arg r "$r" --argjson add "${tmp:-[]}" \
+        '. + ($add | map(. + {repo:$r}))' <<< "$prs_all" 2>/dev/null) || {
+        log "orphan check: bad PR list for ${r}; skipping"
+        return 0
+      }
+    done
+    for repo in "${REPOS[@]}"; do
+      repo_ok "$repo" || continue
+      issues=$(timeout 60 gh issue list -R "$repo" --state open --label factory:building \
+        --limit 300 --json number --jq '.[].number' 2>/dev/null) || {
+        log "orphan check: could not list issues in ${repo}; skipping"
+        continue
+      }
+      while IFS= read -r num; do
+        [[ $num =~ ^[0-9]+$ ]] || continue
+        hit=$(jq -r --arg repo "$repo" --arg n "$num" '
+          [ .[] | select(
+              (.headRefName | startswith("factory/" + $n + "-"))
+              or ((.body // "") | test("(^|[^A-Za-z0-9_/.-])" + ($repo | gsub("[.]"; "[.]")) + "#" + $n + "([^0-9]|$)"))
+              or (.repo == $repo and ((.body // "") | test("(^|[^A-Za-z0-9_/.-])#" + $n + "([^0-9]|$)")))
+          ) ] | length' <<< "$prs_all" 2>/dev/null) || continue
+        [[ $hit == 0 ]] || continue
+        log "requeue orphaned building ${repo}#${num}"
+        if (( DRY )); then
+          note "DRY-RUN would set ${repo}#${num} factory:ready and comment"
+          continue
+        fi
+        if swap_factory_label "$repo" "$num" "factory:ready"; then
+          timeout 60 gh issue comment "$num" -R "$repo" --body \
+            "The watcher restarted while this was building, and no PR or branch for it exists. Moved back to factory:ready so it can be picked up again." \
+            >/dev/null 2>&1 || log "orphan comment failed ${repo}#${num}"
+        fi
+      done <<< "$issues"
+    done
+  } 6>>"${STATE}/build-claim.lock"
+  return 0
 }
 
 claim_build_issue() {
@@ -5873,10 +6035,10 @@ write_status() {
   refresh_counts
   local tmp pause="no" mode="live" window label
   label=$(factory_watch_label)
-  window="inside ${label} Europe/London"
+  window="inside ${label} $(factory_watch_tz)"
   [[ -e $PAUSE ]] && pause="yes"
   (( DRY )) && mode="dry-run"
-  (( WINDOW_OPEN )) || window="outside ${label} Europe/London (no merges, comments, or grok)"
+  (( WINDOW_OPEN )) || window="outside ${label} $(factory_watch_tz) (no merges, comments, or grok)"
   tmp=$(mktemp "${ROOT}/status.md.XXXXXX")
   {
     printf '%s\n\n' '# Factory watch'
@@ -6050,8 +6212,13 @@ use_app_bot_login() {
 # When a token is applied, independent-review matching uses <slug>[bot]
 # even if the host preset FACTORY_LOGIN. That preset applies only when no
 # token is applied.
+# Optional $1: minimum remaining token lifetime in seconds
+# (FACTORY_GH_TOKEN_MIN_TTL for the helper). Cycle start asks for 3000 so a
+# 40 to 45 minute cycle never outlives the token. Every other call, and the
+# refresh before each lane stage, asks for 900, so no stage starts with under
+# 15 minutes left.
 apply_factory_gh_app_token() {
-  local helper token script_dir candidate resolved
+  local helper token script_dir candidate resolved min_ttl=${1:-900}
   # Flat live copy: beside this script. Repo tree: scripts/gh-app-token.sh.
   script_dir=$(dirname "${BASH_SOURCE[0]}")
   helper=""
@@ -6066,7 +6233,7 @@ apply_factory_gh_app_token() {
   done
   token=""
   if [[ -n $helper && -f $helper ]]; then
-    token=$(bash "$helper") || token=""
+    token=$(FACTORY_GH_TOKEN_MIN_TTL="$min_ttl" bash "$helper") || token=""
   else
     printf 'gh-app-token: warning: token helper is missing; keeping the current gh login\n' >&2
   fi
@@ -6090,13 +6257,19 @@ apply_factory_gh_app_token() {
   fi
 }
 
+# Refresh the bot token, then run one lane stage (#687).
+stage() {
+  apply_factory_gh_app_token 900
+  "$@"
+}
+
 cycle() {
   # Installation tokens cannot call GET /user. Capture the station login
   # first, then apply the token. When a token is applied, comment matching
   # uses <slug>[bot] even if FACTORY_LOGIN was preset. A preset or the
   # station login applies only when no token is applied.
   resolve_factory_login
-  apply_factory_gh_app_token
+  apply_factory_gh_app_token 3000
   write_heartbeat
   GROK_USED=0
   GROK_RESERVED=0
@@ -6121,40 +6294,40 @@ cycle() {
   else
     WINDOW_OPEN=0
     if [[ $LANE == build ]]; then
-      log "outside $(factory_watch_label) Europe/London; build lane idle"
+      log "outside $(factory_watch_label) $(factory_watch_tz); build lane idle"
     else
-      note "outside $(factory_watch_label) Europe/London; status only"
+      note "outside $(factory_watch_label) $(factory_watch_tz); status only"
     fi
   fi
   if [[ $LANE == build ]]; then
     if (( WINDOW_OPEN )); then
       collect_issues || log "collect_issues error"
-      step_build || log "build step error"
+      stage step_build || log "build step error"
     fi
   else
     collect_issues || log "collect_issues error"
     collect_pr_ids || log "collect_pr_ids error"
     if (( WINDOW_OPEN )); then
-      step_merge || log "merge step error"
-      step_cr_autopilot || log "autopilot step error"
-      step_cr_review_resume || log "review resume step error"
-      step_cr_conflict_comment || log "crconflict comment step error"
-      step_cr_fix_comment || log "crfix comment step error"
-      step_conflict_fallback || log "conflict fallback step error"
-      step_independent_review || log "independent review step error"
-      step_fix_fallback || log "fix fallback step error"
+      stage step_merge || log "merge step error"
+      stage step_cr_autopilot || log "autopilot step error"
+      stage step_cr_review_resume || log "review resume step error"
+      stage step_cr_conflict_comment || log "crconflict comment step error"
+      stage step_cr_fix_comment || log "crfix comment step error"
+      stage step_conflict_fallback || log "conflict fallback step error"
+      stage step_independent_review || log "independent review step error"
+      stage step_fix_fallback || log "fix fallback step error"
       # Main lane also builds (maintainer 26 Oct: pace) unless the build lane is
       # alive. build-claim.lock plus the label re-read stop duplicates.
       if build_lane_alive; then
         log "skip step_build: build lane holds ${ROOT}/watch-build.lock"
       else
-        step_build || log "build step error"
+        stage step_build || log "build step error"
       fi
-      step_dependabot_triage || log "dependabot triage step error"
-      step_triage || log "triage step error"
-      step_plan || log "plan step error"
+      stage step_dependabot_triage || log "dependabot triage step error"
+      stage step_triage || log "triage step error"
+      stage step_plan || log "plan step error"
     else
-      step_status_only || log "status snapshot error"
+      stage step_status_only || log "status snapshot error"
     fi
     if [[ $LAST_ACTION == "no action" ]]; then
       LAST_ACTION="no action"
@@ -6170,10 +6343,10 @@ cycle() {
 }
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 usage: watch.sh [--once] [--dry-run]
 
-Loop every 10 minutes. Act only from 08:00 to 22:00 Europe/London.
+Loop every $(factory_watch_sleep) seconds. Act only from $(factory_watch_label) $(factory_watch_tz).
 LANE=main (default) runs the full cycle. LANE=build runs only collect_issues and step_build, with its own lock and log.
 --once     run a single cycle and exit
 --dry-run  print actions; do not merge, comment, relabel, push, run grok, write the ledger, or append state/cr-requests.log
@@ -6230,14 +6403,17 @@ main() {
     exit 0
   fi
   log "factory-watch start pid=$$ once=${ONCE} dry=${DRY} lane=${LANE}"
+  if [[ $LANE == build && $WATCHER_BUILDS == on ]]; then
+    requeue_orphaned_building || true
+  fi
   while true; do
     cycle || log "cycle error"
     if (( ONCE )); then
       log "once: done"
       break
     fi
-    log "sleep 180"
-    sleep 180 || true
+    log "sleep $(factory_watch_sleep)"
+    sleep "$(factory_watch_sleep)" || true
   done
 }
 

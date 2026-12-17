@@ -12,7 +12,7 @@
 # bookkeeping, not instruction, so they are not protected (#162).
 set -euo pipefail
 
-protected='^(\.github/(workflows|actions)/|\.github/factory\.yml$|\.github/CODEOWNERS$|\.coderabbit\.yaml$|CODEOWNERS$|AGENTS\.md$|agents/)|(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|[^/]*\.lock)$'
+protected='^(\.github/(workflows|actions)/|\.github/factory\.yml$|\.github/CODEOWNERS$|\.coderabbit\.yaml$|CODEOWNERS$|AGENTS\.md$|agents/|scripts/watcher/|scripts/watcher-preflight\.sh$|scripts/build-station-image\.sh$|containers/)|(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|[^/]*\.lock)$'
 work_orders='^agents/work-orders/'
 
 while IFS= read -r -d '' path; do

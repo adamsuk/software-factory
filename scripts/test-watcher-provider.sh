@@ -418,4 +418,35 @@ for lane in watch watch.new; do
   [[ ! -s $w/calls/runtime.log ]] || fail "$lane: a container was started with no image"
   echo "ok: $lane starts no grok when the station container is not configured"
 done
+# scripts/run-agent.sh dispatches to adapters/<provider>/run.sh (#633). Stubbed
+# CLIs only: no model call. Each case fails without the script.
+ra=$scratch/run-agent
+mkdir -p "$ra/bin" "$ra/out"
+printf '%s\n' 'prompt body' > "$ra/prompt.md"
+for cli in grok claude opencode; do
+  cat > "$ra/bin/$cli" << 'ENDRA'
+#!/bin/bash
+if [[ ${1:-} == --help ]]; then echo "--prompt-file --print --append-system-prompt --permission-mode --file --title --auto --dir --model"; exit 0; fi
+echo "${0##*/}" >> "$RA_CALLS"
+cat > /dev/null < /dev/stdin 2> /dev/null || true
+ENDRA
+  chmod +x "$ra/bin/$cli"
+done
+for p in grok claudecode opencode; do
+  cli=$p; [[ $p == claudecode ]] && cli=claude
+  rm -f "$ra/calls"
+  (cd "$ra/out" && PATH="$ra/bin:/usr/bin:/bin" RA_CALLS="$ra/calls" FACTORY_STATION_CONTAINER=1 \
+    bash "$root/scripts/run-agent.sh" --provider "$p" --role intake --prompt "$ra/prompt.md" > "$ra/$p.log" 2>&1 < /dev/null) \
+    || fail "run-agent: provider $p failed: $(tail -3 "$ra/$p.log")"
+  grep -qx "$cli" "$ra/calls" || fail "run-agent: provider $p did not run the $cli CLI"
+  echo "ok: run-agent.sh runs the $p adapter"
+done
+(cd "$ra/out" && FACTORY_PROVIDER=stub bash "$root/scripts/run-agent.sh" --role intake --prompt "$ra/prompt.md" --repo acme/x > "$ra/stub.log" 2>&1) \
+  || fail "run-agent: stub provider failed: $(tail -3 "$ra/stub.log")"
+[[ -s $ra/out/stub-intake.md ]] || fail "run-agent: stub adapter wrote no output"
+echo "ok: run-agent.sh runs the stub adapter (provider from FACTORY_PROVIDER)"
+rc=0; bash "$root/scripts/run-agent.sh" --provider nope --role intake --prompt "$ra/prompt.md" > "$ra/bad.log" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "run-agent: an unknown provider exited zero"
+grep -Fq "unknown provider 'nope'" "$ra/bad.log" || fail "run-agent: no clear message for an unknown provider"
+echo "ok: run-agent.sh rejects an unknown provider"
 echo "all watcher provider tests passed"

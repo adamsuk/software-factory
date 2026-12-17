@@ -15,6 +15,8 @@
 # setup_command, else agents.setup_command from origin/$base:.github/factory.yml
 # (never the working tree), else a Python venv (declared dev/test extras) or a
 # Node install. A custom setup's exported environment carries into test_command.
+# 10: --push refused, the branch diff is over the size/M line (nothing pushed, no
+# PR opened; the issue is commented on and moved to factory:blocked).
 # Grok's commits and leftover changes become one commit on top of the start
 # revision, "<title> (#<issue>)". Commits already on the remote stay put.
 # On --push this script opens or updates the pull request and never merges.
@@ -521,6 +523,38 @@ require_building_label() {
   fi
 }
 
+# Changed lines (added + deleted) of HEAD against its merge base with
+# origin/<base>. Binary files count 0. agents/work-orders/ is bookkeeping and
+# is left out, like the protected-path check does.
+branch_diff_lines() {
+  local base=$1 mb
+  mb=$(git merge-base "origin/$base" HEAD) || die 7 "no merge base with origin/$base"
+  git diff --numstat --no-renames "$mb" HEAD -- . ':(exclude)agents/work-orders' \
+    | awk '{ if ($1 ~ /^[0-9]+$/) n += $1; if ($2 ~ /^[0-9]+$/) n += $2 } END { print n + 0 }'
+}
+
+# Size guard before --push (#655). The limit is m_lines in
+# .github/workflows/size-label.yml (200); read, never changed here. Over it, push
+# nothing, open no PR, comment and move the issue to factory:blocked, exit 10.
+SIZE_GUARD_MAX_LINES=200
+guard_diff_size() {
+  local lines target number body station_post base
+  base=$(field base)
+  [[ -n "$base" ]] || base=main
+  lines=$(branch_diff_lines "$base")
+  [[ "$lines" -gt "$SIZE_GUARD_MAX_LINES" ]] || return 0
+  target=$(field issue_repo)
+  [[ -n "$target" ]] || target=$(field repo)
+  number=$(field issue)
+  station_post=${RWO_STATION_POST:-$RWO_SCRIPT_DIR/station-post.sh}
+  body=$(mktemp)
+  printf '%s\n' "This change is too large for one work order: the branch diff is ${lines} changed lines, over the size/M line of ${SIZE_GUARD_MAX_LINES}. Nothing was pushed and no pull request was opened. Please split the issue into smaller ones." > "$body"
+  "$station_post" blocked --repo "$target" --issue "$number" --body-file "$body" \
+    || { rm -f "$body"; die 7 "could not block ${target}#${number}"; }
+  rm -f "$body"
+  die 10 "diff is ${lines} changed lines, over ${SIZE_GUARD_MAX_LINES}; not pushed, issue blocked for splitting"
+}
+
 # Open or update the pull request on --push, after set_gate_label.
 # issue_repo names the issue's repository; an empty issue_repo means repo.
 # factory:blocked returns without listing, creating, or editing a pull request.
@@ -724,6 +758,61 @@ resolve_llm_backend() {
 # shellcheck source=scripts/container-env.sh
 source "$RWO_SCRIPT_DIR/container-env.sh"
 
+# Sets the global tests_cmd array: the runtime invocation that runs the work
+# order's test_command in the station image (#164). Only the clone is mounted
+# (read-write, at its host path). No model credential and no GitHub token are
+# passed: nothing is forwarded except the setup snapshot's own variables (the
+# venv, say), minus PATH, HOME and TMPDIR, which are the host's.
+tests_cmd=()
+build_tests_command() {
+  local dir=$1 runtime image network proxy entry
+  runtime=$(container_runtime) || exit 9
+  image=$(container_image) || exit 9
+  network=$(container_network "$runtime") || exit 9
+  proxy=$(container_proxy) || exit 9
+  tests_cmd=(
+    "$runtime" run --rm
+    --label factory.station=1
+    --cap-drop ALL
+    --security-opt no-new-privileges
+    --volume "$dir:$dir"
+    --env HOME=/factory-home
+    --env TMPDIR=/factory-tmp
+    # exec: suites write fake gh/docker/python stubs into $TMPDIR and run them;
+    # Docker mounts a plain --tmpfs noexec, which failed 41 of 68 suites.
+    --tmpfs /factory-home:exec
+    --tmpfs /factory-tmp:exec
+    --workdir "$dir"
+    --network "$network"
+  )
+  if [[ -n $proxy ]]; then
+    tests_cmd+=(
+      --env "HTTPS_PROXY=$proxy" --env "HTTP_PROXY=$proxy"
+      --env "https_proxy=$proxy" --env "http_proxy=$proxy"
+    )
+  fi
+  tests_cmd+=(--user "$(id -u):$(id -g)")
+  [[ "$(basename -- "$runtime")" != podman ]] || tests_cmd+=(--userns keep-id)
+  for entry in ${setup_env[@]+"${setup_env[@]}"}; do
+    case "$entry" in
+      PATH=* | HOME=* | TMPDIR=* | PWD=* | OLDPWD=* | SHLVL=* | _=* | GH_TOKEN=* | GITHUB_TOKEN=* | XAI_API_KEY=* | CLAUDE_CODE_OAUTH_TOKEN=* | OPENCODE_*=* | OPENROUTER_API_KEY=* | OPENAI_API_KEY=* | ANTHROPIC_API_KEY=*) ;;
+      *=*) tests_cmd+=(--env "$entry") ;;
+    esac
+  done
+  # The default Python setup builds its venv at "$dir.venv", beside the clone,
+  # so mount it at the same path and put its bin first: test_command's python,
+  # pip and pytest are then the venv's. Its interpreter link (/usr/bin/python3)
+  # resolves in the station image too. Without this every Python target failed
+  # with "python: command not found" once tests moved into the image (#694).
+  if [[ -d "$dir.venv" ]]; then
+    tests_cmd+=(
+      --volume "$dir.venv:$dir.venv"
+      --env "PATH=$dir.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    )
+  fi
+  tests_cmd+=("$image")
+}
+
 # Sets the global container_cmd array: the runtime invocation that starts the
 # builder child (any back-end, #388) in a fresh, disposable container (sandbox-no-secrets, #221).
 # Only the clone (rw) and the fenced work order (ro) are mounted, at their
@@ -783,6 +872,26 @@ build_container_command() {
   # FACTORY_MODEL_BUILD. By name, like the credentials; unset keeps the
   # back-end's own default.
   [[ -z ${FACTORY_MODEL:-} ]] || container_cmd+=(--env FACTORY_MODEL)
+  # Grok's two optional host settings, same checks and exit 9 messages as
+  # station_container_command in scripts/container-env.sh (#682): the binary
+  # for an image that has none, and the login file for a subscription login,
+  # only when there is no XAI_API_KEY.
+  if [[ "$backend" != claude && "$backend" != opencode ]]; then
+    local grok_bin grok_auth
+    if [[ -n ${FACTORY_GROK_BIN:-} ]]; then
+      grok_bin=$(readlink -f -- "$FACTORY_GROK_BIN" 2> /dev/null || true)
+      [[ -n "$grok_bin" && -f "$grok_bin" && -x "$grok_bin" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_BIN is not an executable file"
+      container_cmd+=(--volume "$grok_bin:/usr/local/bin/grok:ro")
+    fi
+    if [[ -z ${XAI_API_KEY:-} && -n ${FACTORY_GROK_AUTH_FILE:-} ]]; then
+      grok_auth=$FACTORY_GROK_AUTH_FILE
+      [[ "$grok_auth" == /* && -f "$grok_auth" && -r "$grok_auth" ]] \
+        || die 9 "cannot start a container: FACTORY_GROK_AUTH_FILE is not a readable file at an absolute path"
+      # Own tmpfs first, so grok can write beside the read-only login.
+      container_cmd+=(--tmpfs /factory-home/.grok --volume "$grok_auth:/factory-home/.grok/auth.json:ro")
+    fi
+  fi
   container_cmd+=("$image")
 }
 
@@ -810,6 +919,10 @@ run_opencode_builder() {
   secrets_dir=${secrets_dir#Read(/}
   secrets_dir=${secrets_dir%/**)}
   { cat "$rules"; printf '\n\n'; cat "$fenced_order"; } > "$prompt"
+  # The prompt is a sibling of the clone, so mount it read-only (#577), and run
+  # the image's own opencode by name; the host path was only for the early check.
+  add_container_ro_file "$prompt"
+  local opencode_run=${opencode_bin##*/}
   perm=$(jq -nc --arg s "$secrets_dir" '{
     autoupdate: false,
     permission: {
@@ -855,7 +968,7 @@ run_opencode_builder() {
     bash -c 'm=(); [[ -z ${FACTORY_MODEL:-} ]] || m=(--model "$FACTORY_MODEL")
       cd "$1" && exec "$2" run --format json "${m[@]}" --file "$3" \
       "Carry out the attached rules and work order. Do not push or call gh."' \
-      _ "$dir" "$opencode_bin" "$prompt" \
+      _ "$dir" "$opencode_run" "$prompt" \
     > "$dir.opencode-raw.json" || rc=$?
   jq -s '{stopReason: "end_turn",
           num_turns: ([.[] | select(.type == "step_finish")] | length),
@@ -1110,17 +1223,17 @@ main() {
   prepare_env
   check_setup_tree
 
-  if [[ ${#setup_env[@]} -gt 0 ]]; then
-    env -i "${setup_env[@]}" bash -c "$tests" || die 5 "tests failed: $tests"
-  else
-    bash -c "$tests" || die 5 "tests failed: $tests"
-  fi
+  # The tests run in the station image, not on the host (#164), so the box and
+  # CI share GNU find and date, jq 1.7+ and python3 with PyYAML.
+  build_tests_command "$dir"
+  "${tests_cmd[@]}" bash -c "$tests" || die 5 "tests failed: $tests"
 
   write_bench_handoff
 
   if $push; then
     apply_factory_gh_app_token
     require_building_label
+    guard_diff_size
     git push --quiet -u origin "$branch"
     set_gate_label
     publish_pr

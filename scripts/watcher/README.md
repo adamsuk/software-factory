@@ -17,6 +17,9 @@ Source for the two factory watcher lanes. The scripts read their machine paths a
 | `FACTORY_APPROVER_LOGIN` | the owner part of `FACTORY_HOME_REPO` |
 | `FACTORY_BLOCKED_OWNERS` | empty (no owner blocked) |
 | `FACTORY_PROVIDER` | `grok` |
+| `FACTORY_WATCH_HOURS` | `07-24` |
+| `FACTORY_WATCH_TZ` | `Europe/London` |
+| `FACTORY_WATCH_SLEEP` | `180` |
 | `LANE` | `main` |
 
 `FACTORY_HOME` is the base every path derives from: set it to a directory D and the watcher uses `D/factory-watch`, `D/factory-budget.json`, `D/factory-ledger.csv`, and clone root `D`. `FACTORY_WATCH_ROOT` is the script root: `cd`, logs, `state/`, orders, `webhook.curl`, heartbeat, status, needs-scott, and `PAUSE`. `FACTORY_BUDGET_FILE` and `FACTORY_LEDGER_FILE` are the budget and ledger paths. `FACTORY_CLONE_ROOT` is the parent of the `wo-<owner>_<repo>-<issue>-*` build clones that `push-protected.sh` pushes.
@@ -40,9 +43,11 @@ The shared settings and the `factory_*` helpers are defined once, in `factory-en
 
 The lanes can also run as a Docker Compose project that restarts them: `docs/runbooks/compose-watcher.md`.
 
+`FACTORY_WATCH_HOURS` (`HH-HH`, start inclusive, end exclusive, 24 allowed as the end) and `FACTORY_WATCH_TZ` (a tz database name) set the work window; outside it the watcher only writes status. An invalid hours value is outside (fail closed). `FACTORY_WATCH_SLEEP` is the seconds between cycles; a value that is not a positive whole number falls back to 180. `usage`, the status text and the log lines all print these values.
+
 ## Lanes
 
-Both lanes are long-running bash processes. Each cycle ends with a 180-second cycle sleep (`sleep 180`).
+Both lanes are long-running bash processes. Each cycle ends with a cycle sleep: the default is the 180-second cycle sleep, set by `FACTORY_WATCH_SLEEP`.
 
 - Main lane, `watch.sh`. No `LANE` override (committed default `main`). Lock `watch.lock`. Log `watch.log`.
 - Build lane, `watch.sh` with `LANE=build` (`watch.new.sh` is a wrapper that sets it). Lock `watch-build.lock`. Log `watch-build.log`.
@@ -71,7 +76,7 @@ State files live under `$FACTORY_WATCH_ROOT/state/` and are not committed. That 
 
 ## Budget file
 
-The budget file is JSON at `FACTORY_BUDGET_FILE`. The watcher reads `max_build_runs_per_week`, `max_build_runs_per_day`, `max_runs_per_loop`, `max_coderabbit_requests_per_hour`, `max_issues_in_flight`, and `merge_protected_issues`. The older names `max_grok_build_runs_per_week` and `max_grok_build_runs_per_day` still work: they are read only when the new name is absent. Budget contents are not committed.
+The budget file is JSON at `FACTORY_BUDGET_FILE`. The watcher reads `max_build_runs_per_week`, `max_build_runs_per_day`, `max_runs_per_loop`, `max_builds_per_cycle`, `max_coderabbit_requests_per_hour`, `max_issues_in_flight`, and `merge_protected_issues`. The older names `max_grok_build_runs_per_week` and `max_grok_build_runs_per_day` still work: they are read only when the new name is absent. `max_runs_per_loop` caps jobs per cycle on the main lane. `max_builds_per_cycle` (default 1; a non-number counts as 1) caps builds per cycle on the build lane (`LANE=build`) instead; builds stay serial within a cycle, and the day and week caps still apply. Budget contents are not committed.
 
 `max_issues_in_flight` counts open issues labelled `factory:building`, `factory:gate`, `factory:review`, or `factory:merge`, one issue once, summed over `FACTORY_REPOS`. A closed issue, or an open issue with another `factory:*` label, is not counted. When the count reaches the cap, new build claims stop. Independent review, the fix path, gate, merge, and the CodeRabbit steps still run. `0` or a missing key means no cap. The number lives only in this budget file and is not committed.
 
