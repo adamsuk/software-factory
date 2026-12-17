@@ -64,7 +64,7 @@ grep -F -q 'timeout 40m env -u GH_TOKEN -u GITHUB_TOKEN "${grok_cmd[@]}"' \
 # shellcheck disable=SC2016  # literal source text, not expansion
 merge_line='timeout 120 gh pr merge "$pr" -R "$repo" --squash --delete-branch --match-head-commit "$sha" || rc=$?'
 grep -F -q "$merge_line" "$root/scripts/watcher/watch.sh" || fail "watch.sh merge command changed"
-grep -q 'merge: false' "$root/.github/factory.yml" || fail "agents.merge is not false"
+grep -q 'merge: true' "$root/.github/factory.yml" || fail "agents.merge is not true"
 
 # --- fakes ------------------------------------------------------------------
 

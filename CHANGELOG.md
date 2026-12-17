@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-17 (agent merges on)
+
+### Changed
+
+- `.github/factory.yml`: `agents.merge: true`, at the maintainer's request on 2026-12-17 (his "yes" on
+  #542, 2026-12-08, once #152 and #209 closed). The `factory-main` ruleset now enforces required checks,
+  one approving review and code owner review on main, which was the condition for turning it back on.
+  Ordinary, non-protected `factory/` PRs only; protected PRs and ESCALATE verdicts stay with the
+  maintainer. README and `stations/run-factory.md` no longer say merging stays with the maintainer, and
+  `scripts/test-gh-app-token.sh` now asserts `merge: true`.
+
 ## 2026-12-17 (archive changelog entries before 2026-12-01)
 
 ### Changed
