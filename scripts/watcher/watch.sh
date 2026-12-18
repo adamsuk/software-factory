@@ -1412,6 +1412,137 @@ load_ir_state() {
 
 # --- mutations (no-ops in dry-run) ----------------------------------------
 
+# Provider usage-limit pause (#690). A run whose output says the usage limit
+# was hit is a pause, not a failure: the reset time goes to
+# state/provider-pause-until (epoch seconds) and every provider caller skips
+# its call until it has passed. Only the provider's own error fields count
+# (.error, or .result when .is_error is true), the "run-work-order: usage
+# limit:" line, and with --stderr a bare "You've hit your ... limit" line.
+# Free model output never counts.
+USAGE_PAUSE_MAX=21600   # cap: never pause longer than about 6 hours
+USAGE_MISSING_BACKOFF=1800
+
+usage_limit_lines() {
+  local stderr_mode=0 f
+  if [[ ${1-} == --stderr ]]; then
+    stderr_mode=1
+    shift
+  fi
+  for f in "$@"; do
+    [[ -s $f ]] || continue
+    if jq -e 'type == "object"' "$f" > /dev/null 2>&1; then
+      jq -r '((select(.is_error == true) | .result), .error) | strings' "$f" 2> /dev/null \
+        | grep -i 'hit your.*limit' || true
+    else
+      grep -i '^run-work-order: usage limit:' "$f" 2> /dev/null || true
+      if (( stderr_mode )); then
+        grep -iE "^[[:space:]]*(error:[[:space:]]*)?you(['’]ve| have) hit your.*limit" "$f" 2> /dev/null || true
+      fi
+    fi
+  done
+}
+
+usage_limit_in() {
+  [[ -n $(usage_limit_lines "$@" | head -n 1) ]]
+}
+
+# Epoch of the "resets ..." time in the limit message, else now + 1 hour.
+# Never more than USAGE_PAUSE_MAX seconds ahead.
+usage_limit_reset_epoch() {
+  local line txt tz="" ep="" now max
+  now=$(date +%s)
+  max=$(( now + USAGE_PAUSE_MAX ))
+  line=$(usage_limit_lines "$@" | head -n 1)
+  txt=${line#*resets}
+  if [[ $txt != "$line" ]]; then
+    if [[ $txt =~ \(([A-Za-z_/+-]+)\) ]]; then
+      tz=${BASH_REMATCH[1]}
+    fi
+    txt=${txt%%(*}
+    txt=${txt%%[\"\\]*}
+    txt=${txt//,/ }
+    txt=${txt#"${txt%%[![:space:]]*}"}
+    txt=${txt%"${txt##*[![:space:]]}"}
+    if [[ -n $txt ]]; then
+      if [[ -n $tz ]]; then
+        ep=$(TZ=$tz date -d "$txt" +%s 2>/dev/null || true)
+      else
+        ep=$(date -d "$txt" +%s 2>/dev/null || true)
+      fi
+      if [[ $ep =~ ^[0-9]+$ ]]; then
+        if (( ep <= now )); then
+          # A bare time of day that already passed means tomorrow.
+          ep=$(( ep + 86400 ))
+          if (( ep <= now )) && [[ $txt =~ [A-Za-z]{3} ]]; then
+            # A dated reset ("Jan 2, 3pm") already past this year: next year.
+            local y
+            y=$(( $(date +%Y) + 1 ))
+            if [[ -n $tz ]]; then
+              ep=$(TZ=$tz date -d "$txt $y" +%s 2>/dev/null || echo "$ep")
+            else
+              ep=$(date -d "$txt $y" +%s 2>/dev/null || echo "$ep")
+            fi
+          fi
+        fi
+        if (( ep > now )); then
+          (( ep <= max )) || ep=$max
+          printf '%s\n' "$ep"
+          return 0
+        fi
+      fi
+    fi
+  fi
+  printf '%s\n' $(( now + 3600 ))
+}
+
+# Write EPOCH to FILE, keeping the later of it and what is there. The two
+# lanes can both hit the limit, so the read-modify-write holds a lock.
+write_pause_file() {
+  local file=$1 new=$2 cur tmp
+  mkdir -p "$STATE"
+  (
+    flock -w 10 8 || true
+    cur=$(head -n 1 "$file" 2> /dev/null || true)
+    if [[ $cur =~ ^[0-9]+$ ]] && (( cur > new )); then
+      new=$cur
+    fi
+    tmp="${file}.$$.tmp"
+    printf '%s\n' "$new" > "$tmp" && mv -f "$tmp" "$file"
+  ) 8> "${STATE}/provider-pause.lock"
+}
+
+record_usage_pause() {
+  local until_ep
+  until_ep=$(usage_limit_reset_epoch "$@")
+  write_pause_file "${STATE}/provider-pause-until" "$until_ep"
+  log "provider usage limit hit; lanes pause until $(date -u -d "@${until_ep}" +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+# A missing provider binary backs off too, so each cycle does not retry it.
+record_host_missing() {
+  write_pause_file "${STATE}/provider-missing-until" $(( $(date +%s) + USAGE_MISSING_BACKOFF ))
+}
+
+# 0 (and one log line per pause file) while paused. Clears a file once its
+# time has passed.
+provider_paused() {
+  local f until_ep why paused=1
+  for f in provider-pause-until:"usage limit" provider-missing-until:"provider binary missing"; do
+    why=${f#*:}
+    f="${STATE}/${f%%:*}"
+    [[ -s $f ]] || continue
+    until_ep=$(head -n 1 "$f")
+    if [[ $until_ep =~ ^[0-9]+$ ]] && (( $(date +%s) < until_ep )); then
+      log "provider paused until $(date -u -d "@${until_ep}" +%Y-%m-%dT%H:%M:%SZ) (${why}); skipping provider calls"
+      paused=0
+    else
+      rm -f "$f"
+      log "provider pause over; resuming provider calls"
+    fi
+  done
+  return "$paused"
+}
+
 # Append one digest line. TYPE is done, opened, blocked, or needs-scott.
 # events.lock makes the append a single write against the other lane.
 notify_event() {
@@ -1849,10 +1980,17 @@ run_grok_once() {
     turns=1
   fi
   GROK_LAST_OUT=""
+  GROK_LIMIT_HIT=0
+  GROK_HOST_MISSING=0
   if (( DRY )); then
     note "DRY-RUN would run grok kind=${kind} repo=${repo} ref=${ref} turns=${turns} cwd=${cwd}"
     mark_grok_job "$repo" "$ref" 1
     return 0
+  fi
+  # Every provider caller honours the pause, not only the build and triage lanes.
+  if provider_paused; then
+    GROK_LIMIT_HIT=1
+    return 1
   fi
   if [[ ! -d $cwd ]]; then
     log "grok cwd missing: $cwd"
@@ -1933,6 +2071,8 @@ run_grok_once() {
     if ! command -v grok >/dev/null 2>&1; then
       log "grok CLI not found"
       rm -f "$prompt_file"
+      GROK_HOST_MISSING=1
+      record_host_missing
       return 1
     fi
     tools=$(mktemp -d "${STATE}/grok-host.XXXXXX" 2>/dev/null) || tools=""
@@ -2068,6 +2208,13 @@ run_grok_once() {
   refresh_counts
   log "grok done kind=${kind} rc=${rc} cost=${cost:-blank} stop=${stop:-blank}"
   if (( rc != 0 )); then
+    if usage_limit_in "$out" || usage_limit_in --stderr "$err"; then
+      GROK_LIMIT_HIT=1
+      record_usage_pause --stderr "$out" "$err"
+    elif (( rc == 127 )); then
+      GROK_HOST_MISSING=1
+      record_host_missing
+    fi
     return "$rc"
   fi
   if [[ -n $stop && $stop != end_turn ]]; then
@@ -5122,6 +5269,24 @@ claim_build_issue() {
   return "$rc"
 }
 
+# A build that stopped on the provider's usage limit or a missing provider
+# binary is not the issue's fault (#690): put the issue back to factory:ready,
+# post no blocked comment. A limit records the pause; a missing binary is
+# reported once to the maintainer as a host problem. Returns 0 when handled.
+build_provider_problem() {
+  local repo=$1 num=$2 missing=$3 what=$4 wlog=${5:-}
+  if (( missing )); then
+    record_host_missing
+    needs_scott "host-provider-missing" \
+      "Provider binary missing on the factory host (exit 127 in ${what} for ${repo}#${num}). Host problem; the issue is left factory:ready." || true
+  else
+    [[ -z $wlog ]] || record_usage_pause "$wlog"
+    log "${what} for ${repo}#${num} hit the provider usage limit; leaving it factory:ready"
+  fi
+  swap_factory_label "$repo" "$num" "factory:ready" || true
+  return 0
+}
+
 step_build() {
   local row repo num title body target order prompt rc wlog wdir cost
   local foreman_text agents_note slug claim_rc notes
@@ -5133,6 +5298,7 @@ step_build() {
     log "build: no issue cache"
     return 0
   fi
+  provider_paused && return 0
   while IFS= read -r row; do
     [[ -n $row ]] || continue
     repo=$(jq -r '.repo' <<<"$row")
@@ -5277,6 +5443,11 @@ step_build() {
       agent_lock_release
       if (( rc != 0 )); then
         log "run-work-order failed rc=${rc} for ${repo}#${num}; see ${wlog}"
+        if usage_limit_in "$wlog"; then
+          build_provider_problem "$repo" "$num" 0 build "$wlog" && return 0
+        elif (( rc == 127 )); then
+          build_provider_problem "$repo" "$num" 1 build "$wlog" && return 0
+        fi
         swap_factory_label "$repo" "$num" "factory:blocked" || true
         needs_scott "build-fail-${slug}-${num}" \
           "${repo}#${num} run-work-order.sh exited ${rc}. Log ${wlog}. Work order ${order}." || true
@@ -5331,6 +5502,9 @@ step_build() {
       log "foreman run did not produce a work order for ${repo}#${num}"
       AGENT_LOCK_KEEP=0
       agent_lock_release
+      if (( ${GROK_LIMIT_HIT:-0} || ${GROK_HOST_MISSING:-0} )); then
+        build_provider_problem "$repo" "$num" "${GROK_HOST_MISSING:-0}" foreman "" && return 0
+      fi
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
         "${repo}#${num} foreman run did not write ${order}." || true
@@ -5968,6 +6142,7 @@ step_triage() {
     log "triage: no issue cache"
     return 0
   fi
+  provider_paused && return 0
   while IFS= read -r row; do
     [[ -n $row ]] || continue
     saw=1
@@ -6107,6 +6282,13 @@ step_triage() {
       note "triage grok finished ${repo}#${num}"
     else
       log "triage grok failed ${repo}#${num}"
+      if (( ${GROK_LIMIT_HIT:-0} )); then
+        return 0
+      elif (( ${GROK_HOST_MISSING:-0} )); then
+        needs_scott "host-provider-missing" \
+          "Provider binary missing on the factory host (exit 127 in triage for ${repo}#${num}). Host problem; the issue stays factory:triage." || true
+        return 0
+      fi
       needs_scott "triage-fail-$(repo_slug "$repo")-${num}" \
         "${repo}#${num} triage grok failed. Issue left labelled for another look unless the run changed it." || true
       if [[ -z ${GROK_TARGETS["${repo}#${num}"]:-} ]]; then
