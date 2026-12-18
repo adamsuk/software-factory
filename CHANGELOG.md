@@ -46,6 +46,12 @@
 
 - Moved every `CHANGELOG.md` section dated before 2026-12-01, plus the old `[Unreleased]` section (all October items), verbatim into `docs/changelog-archive.md`, and linked it from the bottom of `CHANGELOG.md`. The file was about 130,910 bytes, at the 131,072-byte environment-variable limit the reusable changelog check hits; text moved only, no entry edited (#774).
 
+## 2026-12-16 (skip CodeRabbit triggers on a bot-only watcher)
+
+### Fixed
+
+- `watch.sh` skips `@coderabbitai` triggers when the host has no personal `gh` login, instead of failing them every cycle. CodeRabbit ignores bot accounts, so triggers post with the host's own login, and the compose watcher is bot-only and has none: since the move to containers every trigger logged `comment failed` / `crresume failed` and CodeRabbit was never resumed. A skipped trigger now returns 2 (skipped, like the hourly cap), so no marker is written. It is recorded once per PR and command in `needs-scott.md` for the maintainer to post by hand, and `cr triggers off` is logged once per process. Ordinary comments still post with the App token, and a watcher with a personal login behaves as before. The resume pair records both the resume and review commands, and a skipped `autopilot stop` no longer logs `autopilot stop failed`. Tests in `scripts/test-watcher-cr-login.sh`.
+
 ## 2026-12-16 (one repo-scoped token per work order)
 
 ### Changed

@@ -1686,6 +1686,40 @@ cr_pair_room() {
   (( used + 2 <= cap ))
 }
 
+# 0 when this host has a personal gh login for @coderabbitai triggers.
+# CodeRabbit ignores bot accounts (#209), so triggers cannot use the App
+# token. The compose watcher is bot-only (containers/watcher/entrypoint.sh)
+# and has no personal login, so there every trigger would fail each cycle.
+# Checked once per process: a login added later needs a watcher restart.
+CR_PERSONAL_LOGIN=${CR_PERSONAL_LOGIN:-}
+cr_personal_login() {
+  if [[ -z $CR_PERSONAL_LOGIN ]]; then
+    if env -u GH_TOKEN -u GITHUB_TOKEN gh auth token > /dev/null 2>&1; then
+      CR_PERSONAL_LOGIN=1
+    else
+      CR_PERSONAL_LOGIN=0
+      log "cr triggers off: no personal gh login (bot-only watcher); @coderabbitai commands are skipped and recorded once per PR in needs-scott"
+    fi
+  fi
+  [[ $CR_PERSONAL_LOGIN == 1 ]]
+}
+
+# Records a skipped @coderabbitai trigger once per PR and command for the
+# maintainer to post by hand; later cycles skip without logging. Always 0:
+# comment_pr returns 2 (skipped, like the hourly cap) after calling it.
+cr_trigger_skip() {
+  local repo=$1 pr=$2 body=$3 cmd key
+  cmd=${body#@coderabbitai}
+  cmd=${cmd# }
+  cmd=${cmd// /-}
+  key="crtrigger-${repo//\//_}-${pr}-${cmd:-mention}"
+  if [[ ! -e ${STATE}/${key} ]]; then
+    needs_scott "$key" "CodeRabbit trigger skipped on ${repo}#${pr}: the watcher has no personal gh login (bot-only) and CodeRabbit ignores bot accounts. Post \`${body}\` on the PR by hand if it still needs it." \
+      || log "needs-scott write failed: ${key}"
+  fi
+  return 0
+}
+
 comment_pr() {
   local repo=$1 pr=$2 body=$3 marker=$4
   repo_ok "$repo" || return 1
@@ -1716,6 +1750,10 @@ comment_pr() {
   # watcher, where it has run since 2 Nov (#443).
   local -a gh_post=(gh)
   if [[ $body == @coderabbitai* ]]; then
+    if ! cr_personal_login; then
+      cr_trigger_skip "$repo" "$pr" "$body"
+      return 2
+    fi
     gh_post=(env -u GH_TOKEN -u GITHUB_TOKEN gh)
   fi
   if timeout 60 "${gh_post[@]}" pr comment "$pr" -R "$repo" --body "$body"; then
@@ -2890,6 +2928,13 @@ post_cr_resume_pair() {
   fi
   crc=0
   comment_pr "$repo" "$pr" '@coderabbitai resume' "" || crc=$?
+  if (( crc == 2 )); then
+    # Bot-only host: the review command never runs, so record it too.
+    if ! cr_personal_login; then
+      cr_trigger_skip "$repo" "$pr" '@coderabbitai review'
+    fi
+    return 2
+  fi
   if (( crc != 0 )); then
     return "$crc"
   fi
@@ -2927,8 +2972,11 @@ step_cr_autopilot() {
     fi
     if pr_is_sensitive "$repo" "$pr"; then
       if [[ -e ${STATE}/crautopilot-${slug}-${pr} ]]; then
-        comment_pr "$repo" "$pr" '@coderabbitai autopilot stop' "crautostop-${slug}-${pr}" \
-          || log "autopilot stop failed ${repo}#${pr}"
+        crc=0
+        comment_pr "$repo" "$pr" '@coderabbitai autopilot stop' "crautostop-${slug}-${pr}" || crc=$?
+        if (( crc == 1 )); then
+          log "autopilot stop failed ${repo}#${pr}"
+        fi
       else
         log "autopilot skip ${repo}#${pr}: sensitive (${PR_SENS_WHY}); Grok fix path only"
       fi
