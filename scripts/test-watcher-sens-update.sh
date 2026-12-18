@@ -158,6 +158,7 @@ ensure_work_clone() {
 }
 grok_job_available() { return 0; }
 mark_grok_job() { :; }
+# shellcheck disable=SC2329 # called indirectly by the sourced watcher (step_conflict_fallback)
 run_grok() {
   local dir=$5
   printf '# Changelog\n\n## 2026-12-17\n\n- pr entry\n\n## 2026-12-16\n\n- main entry\n\n## 2026-12-01\n\n- base\n' > "$dir/CHANGELOG.md"
@@ -187,9 +188,24 @@ grep -q 'No independent PASS' "$NEEDS" || fail "group B without PASS did not rec
 mk_repo merged; reset_state; T_IR=PASS
 start=$(dirty_head)
 step_conflict_fallback
+[[ $(dirty_head) != "$start" ]] || fail "clean auto-merge of a PR file also changed on main was not pushed"
+[[ $(git -C "$origin" show factory/7-x:pr_file.txt) == $'A\nb\nc\nd\nE' ]] || fail "auto-merged PR file not kept"
+
+mk_repo merged; reset_state; T_IR=PASS
+start=$(dirty_head)
+run_grok_orig=$(declare -f run_grok)
+run_grok() {
+  local dir=$5
+  printf '# Changelog\n\n## 2026-12-17\n\n- pr entry\n\n## 2026-12-16\n\n- main entry\n\n## 2026-12-01\n\n- base\n' > "$dir/CHANGELOG.md"
+  printf 'tampered\n' > "$dir/pr_file.txt"
+  git -C "$dir" add pr_file.txt
+  return 0
+}
+step_conflict_fallback
 [[ $(dirty_head) == "$start" ]] || fail "resolve that changed a PR file was pushed"
 grep -q 'outside CHANGELOG.md' "$NEEDS" || fail "changed PR file was not reported"
 [[ $(git -C "$work/clone" rev-parse HEAD) == "$start" ]] || fail "clone not reset after the refused push"
+eval "$run_grok_orig"
 
 mk_repo other; reset_state; T_IR=PASS T_PROT=y T_FILES=$'modified\tCHANGELOG.md\nmodified\tpr_file.txt\nmodified\tAGENTS.md'
 start=$(dirty_head)
