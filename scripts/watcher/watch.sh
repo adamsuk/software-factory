@@ -1412,6 +1412,137 @@ load_ir_state() {
 
 # --- mutations (no-ops in dry-run) ----------------------------------------
 
+# Provider usage-limit pause (#690). A run whose output says the usage limit
+# was hit is a pause, not a failure: the reset time goes to
+# state/provider-pause-until (epoch seconds) and every provider caller skips
+# its call until it has passed. Only the provider's own error fields count
+# (.error, or .result when .is_error is true), the "run-work-order: usage
+# limit:" line, and with --stderr a bare "You've hit your ... limit" line.
+# Free model output never counts.
+USAGE_PAUSE_MAX=21600   # cap: never pause longer than about 6 hours
+USAGE_MISSING_BACKOFF=1800
+
+usage_limit_lines() {
+  local stderr_mode=0 f
+  if [[ ${1-} == --stderr ]]; then
+    stderr_mode=1
+    shift
+  fi
+  for f in "$@"; do
+    [[ -s $f ]] || continue
+    if jq -e 'type == "object"' "$f" > /dev/null 2>&1; then
+      jq -r '((select(.is_error == true) | .result), .error) | strings' "$f" 2> /dev/null \
+        | grep -i 'hit your.*limit' || true
+    else
+      grep -i '^run-work-order: usage limit:' "$f" 2> /dev/null || true
+      if (( stderr_mode )); then
+        grep -iE "^[[:space:]]*(error:[[:space:]]*)?you(['’]ve| have) hit your.*limit" "$f" 2> /dev/null || true
+      fi
+    fi
+  done
+}
+
+usage_limit_in() {
+  [[ -n $(usage_limit_lines "$@" | head -n 1) ]]
+}
+
+# Epoch of the "resets ..." time in the limit message, else now + 1 hour.
+# Never more than USAGE_PAUSE_MAX seconds ahead.
+usage_limit_reset_epoch() {
+  local line txt tz="" ep="" now max
+  now=$(date +%s)
+  max=$(( now + USAGE_PAUSE_MAX ))
+  line=$(usage_limit_lines "$@" | head -n 1)
+  txt=${line#*resets}
+  if [[ $txt != "$line" ]]; then
+    if [[ $txt =~ \(([A-Za-z_/+-]+)\) ]]; then
+      tz=${BASH_REMATCH[1]}
+    fi
+    txt=${txt%%(*}
+    txt=${txt%%[\"\\]*}
+    txt=${txt//,/ }
+    txt=${txt#"${txt%%[![:space:]]*}"}
+    txt=${txt%"${txt##*[![:space:]]}"}
+    if [[ -n $txt ]]; then
+      if [[ -n $tz ]]; then
+        ep=$(TZ=$tz date -d "$txt" +%s 2>/dev/null || true)
+      else
+        ep=$(date -d "$txt" +%s 2>/dev/null || true)
+      fi
+      if [[ $ep =~ ^[0-9]+$ ]]; then
+        if (( ep <= now )); then
+          # A bare time of day that already passed means tomorrow.
+          ep=$(( ep + 86400 ))
+          if (( ep <= now )) && [[ $txt =~ [A-Za-z]{3} ]]; then
+            # A dated reset ("Jan 2, 3pm") already past this year: next year.
+            local y
+            y=$(( $(date +%Y) + 1 ))
+            if [[ -n $tz ]]; then
+              ep=$(TZ=$tz date -d "$txt $y" +%s 2>/dev/null || echo "$ep")
+            else
+              ep=$(date -d "$txt $y" +%s 2>/dev/null || echo "$ep")
+            fi
+          fi
+        fi
+        if (( ep > now )); then
+          (( ep <= max )) || ep=$max
+          printf '%s\n' "$ep"
+          return 0
+        fi
+      fi
+    fi
+  fi
+  printf '%s\n' $(( now + 3600 ))
+}
+
+# Write EPOCH to FILE, keeping the later of it and what is there. The two
+# lanes can both hit the limit, so the read-modify-write holds a lock.
+write_pause_file() {
+  local file=$1 new=$2 cur tmp
+  mkdir -p "$STATE"
+  (
+    flock -w 10 8 || true
+    cur=$(head -n 1 "$file" 2> /dev/null || true)
+    if [[ $cur =~ ^[0-9]+$ ]] && (( cur > new )); then
+      new=$cur
+    fi
+    tmp="${file}.$$.tmp"
+    printf '%s\n' "$new" > "$tmp" && mv -f "$tmp" "$file"
+  ) 8> "${STATE}/provider-pause.lock"
+}
+
+record_usage_pause() {
+  local until_ep
+  until_ep=$(usage_limit_reset_epoch "$@")
+  write_pause_file "${STATE}/provider-pause-until" "$until_ep"
+  log "provider usage limit hit; lanes pause until $(date -u -d "@${until_ep}" +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+# A missing provider binary backs off too, so each cycle does not retry it.
+record_host_missing() {
+  write_pause_file "${STATE}/provider-missing-until" $(( $(date +%s) + USAGE_MISSING_BACKOFF ))
+}
+
+# 0 (and one log line per pause file) while paused. Clears a file once its
+# time has passed.
+provider_paused() {
+  local f until_ep why paused=1
+  for f in provider-pause-until:"usage limit" provider-missing-until:"provider binary missing"; do
+    why=${f#*:}
+    f="${STATE}/${f%%:*}"
+    [[ -s $f ]] || continue
+    until_ep=$(head -n 1 "$f")
+    if [[ $until_ep =~ ^[0-9]+$ ]] && (( $(date +%s) < until_ep )); then
+      log "provider paused until $(date -u -d "@${until_ep}" +%Y-%m-%dT%H:%M:%SZ) (${why}); skipping provider calls"
+      paused=0
+    else
+      rm -f "$f"
+      log "provider pause over; resuming provider calls"
+    fi
+  done
+  return "$paused"
+}
+
 # Append one digest line. TYPE is done, opened, blocked, or needs-scott.
 # events.lock makes the append a single write against the other lane.
 notify_event() {
@@ -1638,6 +1769,40 @@ cr_pair_room() {
   (( used + 2 <= cap ))
 }
 
+# 0 when this host has a personal gh login for @coderabbitai triggers.
+# CodeRabbit ignores bot accounts (#209), so triggers cannot use the App
+# token. The compose watcher is bot-only (containers/watcher/entrypoint.sh)
+# and has no personal login, so there every trigger would fail each cycle.
+# Checked once per process: a login added later needs a watcher restart.
+CR_PERSONAL_LOGIN=${CR_PERSONAL_LOGIN:-}
+cr_personal_login() {
+  if [[ -z $CR_PERSONAL_LOGIN ]]; then
+    if env -u GH_TOKEN -u GITHUB_TOKEN gh auth token > /dev/null 2>&1; then
+      CR_PERSONAL_LOGIN=1
+    else
+      CR_PERSONAL_LOGIN=0
+      log "cr triggers off: no personal gh login (bot-only watcher); @coderabbitai commands are skipped and recorded once per PR in needs-scott"
+    fi
+  fi
+  [[ $CR_PERSONAL_LOGIN == 1 ]]
+}
+
+# Records a skipped @coderabbitai trigger once per PR and command for the
+# maintainer to post by hand; later cycles skip without logging. Always 0:
+# comment_pr returns 2 (skipped, like the hourly cap) after calling it.
+cr_trigger_skip() {
+  local repo=$1 pr=$2 body=$3 cmd key
+  cmd=${body#@coderabbitai}
+  cmd=${cmd# }
+  cmd=${cmd// /-}
+  key="crtrigger-${repo//\//_}-${pr}-${cmd:-mention}"
+  if [[ ! -e ${STATE}/${key} ]]; then
+    needs_scott "$key" "CodeRabbit trigger skipped on ${repo}#${pr}: the watcher has no personal gh login (bot-only) and CodeRabbit ignores bot accounts. Post \`${body}\` on the PR by hand if it still needs it." \
+      || log "needs-scott write failed: ${key}"
+  fi
+  return 0
+}
+
 comment_pr() {
   local repo=$1 pr=$2 body=$3 marker=$4
   repo_ok "$repo" || return 1
@@ -1668,6 +1833,10 @@ comment_pr() {
   # watcher, where it has run since 2 Nov (#443).
   local -a gh_post=(gh)
   if [[ $body == @coderabbitai* ]]; then
+    if ! cr_personal_login; then
+      cr_trigger_skip "$repo" "$pr" "$body"
+      return 2
+    fi
     gh_post=(env -u GH_TOKEN -u GITHUB_TOKEN gh)
   fi
   if timeout 60 "${gh_post[@]}" pr comment "$pr" -R "$repo" --body "$body"; then
@@ -1811,10 +1980,17 @@ run_grok_once() {
     turns=1
   fi
   GROK_LAST_OUT=""
+  GROK_LIMIT_HIT=0
+  GROK_HOST_MISSING=0
   if (( DRY )); then
     note "DRY-RUN would run grok kind=${kind} repo=${repo} ref=${ref} turns=${turns} cwd=${cwd}"
     mark_grok_job "$repo" "$ref" 1
     return 0
+  fi
+  # Every provider caller honours the pause, not only the build and triage lanes.
+  if provider_paused; then
+    GROK_LIMIT_HIT=1
+    return 1
   fi
   if [[ ! -d $cwd ]]; then
     log "grok cwd missing: $cwd"
@@ -1895,6 +2071,8 @@ run_grok_once() {
     if ! command -v grok >/dev/null 2>&1; then
       log "grok CLI not found"
       rm -f "$prompt_file"
+      GROK_HOST_MISSING=1
+      record_host_missing
       return 1
     fi
     tools=$(mktemp -d "${STATE}/grok-host.XXXXXX" 2>/dev/null) || tools=""
@@ -2030,6 +2208,13 @@ run_grok_once() {
   refresh_counts
   log "grok done kind=${kind} rc=${rc} cost=${cost:-blank} stop=${stop:-blank}"
   if (( rc != 0 )); then
+    if usage_limit_in "$out" || usage_limit_in --stderr "$err"; then
+      GROK_LIMIT_HIT=1
+      record_usage_pause --stderr "$out" "$err"
+    elif (( rc == 127 )); then
+      GROK_HOST_MISSING=1
+      record_host_missing
+    fi
     return "$rc"
   fi
   if [[ -n $stop && $stop != end_turn ]]; then
@@ -2502,7 +2687,10 @@ pr_files_snapshot() {
   files=$(fetch_files "$repo" "$pr") || return 1
   while IFS=$'\t' read -r status filename previous; do
     [[ -n ${filename:-} && $filename != CHANGELOG.md ]] || continue
-    printf '%s %s\n' "$filename" "$(git -C "$dir" rev-parse -q --verify "${ref}:${filename}" 2>/dev/null || echo missing)"
+    # ref "INDEX" reads the stage-0 blob (git rev-parse :<path>).
+    local spec="${ref}:${filename}"
+    [[ $ref == INDEX ]] && spec=":${filename}"
+    printf '%s %s\n' "$filename" "$(git -C "$dir" rev-parse -q --verify "$spec" 2>/dev/null || echo missing)"
   done < "$files" | sort
 }
 
@@ -2839,6 +3027,13 @@ post_cr_resume_pair() {
   fi
   crc=0
   comment_pr "$repo" "$pr" '@coderabbitai resume' "" || crc=$?
+  if (( crc == 2 )); then
+    # Bot-only host: the review command never runs, so record it too.
+    if ! cr_personal_login; then
+      cr_trigger_skip "$repo" "$pr" '@coderabbitai review'
+    fi
+    return 2
+  fi
   if (( crc != 0 )); then
     return "$crc"
   fi
@@ -2876,8 +3071,11 @@ step_cr_autopilot() {
     fi
     if pr_is_sensitive "$repo" "$pr"; then
       if [[ -e ${STATE}/crautopilot-${slug}-${pr} ]]; then
-        comment_pr "$repo" "$pr" '@coderabbitai autopilot stop' "crautostop-${slug}-${pr}" \
-          || log "autopilot stop failed ${repo}#${pr}"
+        crc=0
+        comment_pr "$repo" "$pr" '@coderabbitai autopilot stop' "crautostop-${slug}-${pr}" || crc=$?
+        if (( crc == 1 )); then
+          log "autopilot stop failed ${repo}#${pr}"
+        fi
       else
         log "autopilot skip ${repo}#${pr}: sensitive (${PR_SENS_WHY}); Grok fix path only"
       fi
@@ -3712,9 +3910,6 @@ step_conflict_fallback() {
     dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; continue; }
     git -C "$dir" checkout -B "$GATE_BRANCH" "origin/${GATE_BRANCH}" || { log "checkout failed ${repo}#${pr}"; continue; }
     before=""
-    if [[ -n $sens_grp ]]; then
-      before=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr") || { log "snapshot failed ${repo}#${pr}"; continue; }
-    fi
     rc=0
     git -C "$dir" merge --no-edit origin/main || rc=$?
     if (( rc == 0 )); then
@@ -3728,6 +3923,15 @@ step_conflict_fallback() {
         abort_merge "$dir" "$GATE_BRANCH"
         log "defer changelog resolve ${repo}#${pr}"
         continue
+      fi
+      if [[ -n $sens_grp ]]; then
+        # Snapshot the auto-merged result (index stage 0) before the resolver
+        # runs, so a clean auto-merge of a file main also changed is not a diff (#778).
+        before=$(pr_files_snapshot "$dir" INDEX "$repo" "$pr") || {
+          abort_merge "$dir" "$GATE_BRANCH"
+          log "snapshot failed ${repo}#${pr}"
+          continue
+        }
       fi
       local prompt="${STATE}/prompt-conflict-${slug}-${pr}.txt"
       {
@@ -5065,6 +5269,24 @@ claim_build_issue() {
   return "$rc"
 }
 
+# A build that stopped on the provider's usage limit or a missing provider
+# binary is not the issue's fault (#690): put the issue back to factory:ready,
+# post no blocked comment. A limit records the pause; a missing binary is
+# reported once to the maintainer as a host problem. Returns 0 when handled.
+build_provider_problem() {
+  local repo=$1 num=$2 missing=$3 what=$4 wlog=${5:-}
+  if (( missing )); then
+    record_host_missing
+    needs_scott "host-provider-missing" \
+      "Provider binary missing on the factory host (exit 127 in ${what} for ${repo}#${num}). Host problem; the issue is left factory:ready." || true
+  else
+    [[ -z $wlog ]] || record_usage_pause "$wlog"
+    log "${what} for ${repo}#${num} hit the provider usage limit; leaving it factory:ready"
+  fi
+  swap_factory_label "$repo" "$num" "factory:ready" || true
+  return 0
+}
+
 step_build() {
   local row repo num title body target order prompt rc wlog wdir cost
   local foreman_text agents_note slug claim_rc notes
@@ -5076,6 +5298,7 @@ step_build() {
     log "build: no issue cache"
     return 0
   fi
+  provider_paused && return 0
   while IFS= read -r row; do
     [[ -n $row ]] || continue
     repo=$(jq -r '.repo' <<<"$row")
@@ -5220,6 +5443,11 @@ step_build() {
       agent_lock_release
       if (( rc != 0 )); then
         log "run-work-order failed rc=${rc} for ${repo}#${num}; see ${wlog}"
+        if usage_limit_in "$wlog"; then
+          build_provider_problem "$repo" "$num" 0 build "$wlog" && return 0
+        elif (( rc == 127 )); then
+          build_provider_problem "$repo" "$num" 1 build "$wlog" && return 0
+        fi
         swap_factory_label "$repo" "$num" "factory:blocked" || true
         needs_scott "build-fail-${slug}-${num}" \
           "${repo}#${num} run-work-order.sh exited ${rc}. Log ${wlog}. Work order ${order}." || true
@@ -5274,6 +5502,9 @@ step_build() {
       log "foreman run did not produce a work order for ${repo}#${num}"
       AGENT_LOCK_KEEP=0
       agent_lock_release
+      if (( ${GROK_LIMIT_HIT:-0} || ${GROK_HOST_MISSING:-0} )); then
+        build_provider_problem "$repo" "$num" "${GROK_HOST_MISSING:-0}" foreman "" && return 0
+      fi
       swap_factory_label "$repo" "$num" "factory:blocked" || true
       needs_scott "build-foreman-${slug}-${num}" \
         "${repo}#${num} foreman run did not write ${order}." || true
@@ -5911,6 +6142,7 @@ step_triage() {
     log "triage: no issue cache"
     return 0
   fi
+  provider_paused && return 0
   while IFS= read -r row; do
     [[ -n $row ]] || continue
     saw=1
@@ -6050,6 +6282,13 @@ step_triage() {
       note "triage grok finished ${repo}#${num}"
     else
       log "triage grok failed ${repo}#${num}"
+      if (( ${GROK_LIMIT_HIT:-0} )); then
+        return 0
+      elif (( ${GROK_HOST_MISSING:-0} )); then
+        needs_scott "host-provider-missing" \
+          "Provider binary missing on the factory host (exit 127 in triage for ${repo}#${num}). Host problem; the issue stays factory:triage." || true
+        return 0
+      fi
       needs_scott "triage-fail-$(repo_slug "$repo")-${num}" \
         "${repo}#${num} triage grok failed. Issue left labelled for another look unless the run changed it." || true
       if [[ -z ${GROK_TARGETS["${repo}#${num}"]:-} ]]; then

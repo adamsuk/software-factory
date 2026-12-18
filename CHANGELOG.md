@@ -6,7 +6,20 @@
 
 - Station and builder containers now get `--name factory-<kind>-<repo>-<ref>-<UTC time>` (`factory-station-<time>` when the kind or ref is unknown) and the labels `factory.kind`, `factory.repo`, `factory.ref`, `factory.provider` and `factory.started`, besides `factory.station=1`, so `docker ps` shows the job, repo and issue. What runs, its network, mounts and security options are unchanged. New cases in `scripts/test-run-work-order-container.sh` and `scripts/test-station-run.sh`; existing tests: none changed (#641).
 
+## 2026-12-17 (usage limit pauses the lanes)
+
+### Fixed
+
+- A build, triage or foreman run that stops on the provider usage limit ("You've hit your 5-hour limit · resets …") no longer blocks the issue: it stays `factory:ready` (or `factory:triage`), no blocked comment or `needs-scott` entry is written, and the reset time is recorded in `state/provider-pause-until`. Both lanes skip provider calls, with one log line per cycle, until it passes. A provider exit 127 is reported once as a host problem and does not block the issue. `scripts/run-work-order.sh` now echoes the limit message on its exit 3. New `scripts/test-watcher-usage-limit.sh`; existing tests: none changed (#690). Review fixes: only the provider's own error fields or the `run-work-order: usage limit:` line count as a limit (never free model output), the pause is capped at about 6 hours, dated reset times are handled, every provider caller honours the pause, a missing binary backs off, and the pause file write is locked and keeps the later time. The maintainer must add `scripts/test-watcher-usage-limit.sh` to `agents.test_command` (`.github/factory.yml` is protected, so it is not changed here).
+
 ## 2026-12-17
+
+### Fixed
+
+- The sensitive-PR changelog resolve snapshots the PR's own files from the auto-merge (index stage 0) before the resolver runs, so a clean auto-merge of a file `main` also changed is no longer refused (#778).
+- The work-order token covers the issue's repo too (#779): `gh-app-token.sh` accepts repeated `--repo` (one owner,
+  every name in the `repositories` array; a malformed name or mixed owners warns and mints nothing), and
+  `apply_factory_gh_app_token` requests `repo` plus `issue_repo` when they differ, so cross-repo post-backs work again.
 
 ### Added
 
@@ -38,6 +51,12 @@
 ### Changed
 
 - Moved every `CHANGELOG.md` section dated before 2026-12-01, plus the old `[Unreleased]` section (all October items), verbatim into `docs/changelog-archive.md`, and linked it from the bottom of `CHANGELOG.md`. The file was about 130,910 bytes, at the 131,072-byte environment-variable limit the reusable changelog check hits; text moved only, no entry edited (#774).
+
+## 2026-12-16 (skip CodeRabbit triggers on a bot-only watcher)
+
+### Fixed
+
+- `watch.sh` skips `@coderabbitai` triggers when the host has no personal `gh` login, instead of failing them every cycle. CodeRabbit ignores bot accounts, so triggers post with the host's own login, and the compose watcher is bot-only and has none: since the move to containers every trigger logged `comment failed` / `crresume failed` and CodeRabbit was never resumed. A skipped trigger now returns 2 (skipped, like the hourly cap), so no marker is written. It is recorded once per PR and command in `needs-scott.md` for the maintainer to post by hand, and `cr triggers off` is logged once per process. Ordinary comments still post with the App token, and a watcher with a personal login behaves as before. The resume pair records both the resume and review commands, and a skipped `autopilot stop` no longer logs `autopilot stop failed`. Tests in `scripts/test-watcher-cr-login.sh`.
 
 ## 2026-12-16 (one repo-scoped token per work order)
 
