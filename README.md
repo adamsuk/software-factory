@@ -49,6 +49,7 @@ when the audit ran.
 | Viva: research site and personal map | [adamsuk/viva](https://github.com/adamsuk/viva) | public, enrolled 2026-11-23 |
 | Viva agent skills (`viva`, `viva-assess`) | [adamsuk/viva-skills](https://github.com/adamsuk/viva-skills) | public, enrolled 2026-11-23 |
 | Cue: local audio-to-notes cue tool | [adamsuk/cue](https://github.com/adamsuk/cue) | private, enrolled 2026-12-14 |
+| Tessel: school class-membership tool | [adamsuk/tessel](https://github.com/adamsuk/tessel) | private, enrolled 2026-12-13 |
 | Agents | Grok Bot: Issue Shipper, PR Reviewer, Signal Issues, Research Scout | — |
 
 A backlog issue in this repo names one target repository. Issue Shipper does
@@ -178,8 +179,9 @@ oldest. The labels only reorder; an issue still has to be `factory:ready`
 (and pass focus, budgets and in-flight caps) to be built.
 
 Each flagged issue still goes through the stations
-([`stations/README.md`](stations/README.md)), and merging stays with the maintainer
-(`agents.merge: false`).
+([`stations/README.md`](stations/README.md)). Ordinary, non-protected `factory/` PRs may be
+merged by the factory agents (`agents.merge: true` since 2026-12-17); protected PRs stay with the
+maintainer.
 
 ### What the board needs
 

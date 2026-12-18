@@ -697,7 +697,15 @@ apply_factory_gh_app_token() {
   helper="$RWO_SCRIPT_DIR/gh-app-token.sh"
   token=""
   if [[ -f $helper ]]; then
-    token=$(bash "$helper") || token=""
+    if [[ -n ${repo:-} ]]; then
+      if [[ -n ${issue_repo:-} && $issue_repo != "$repo" ]]; then
+        token=$(bash "$helper" --repo "$repo" --repo "$issue_repo") || token=""
+      else
+        token=$(bash "$helper" --repo "$repo") || token=""
+      fi
+    else
+      token=$(bash "$helper") || token=""
+    fi
   else
     printf 'gh-app-token: warning: token helper is missing; keeping the current gh login\n' >&2
   fi
