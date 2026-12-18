@@ -6,6 +6,12 @@
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
 
+## 2026-12-17 (usage limit pauses the lanes)
+
+### Fixed
+
+- A build, triage or foreman run that stops on the provider usage limit ("You've hit your 5-hour limit · resets …") no longer blocks the issue: it stays `factory:ready` (or `factory:triage`), no blocked comment or `needs-scott` entry is written, and the reset time is recorded in `state/provider-pause-until`. Both lanes skip provider calls, with one log line per cycle, until it passes. A provider exit 127 is reported once as a host problem and does not block the issue. `scripts/run-work-order.sh` now echoes the limit message on its exit 3. New `scripts/test-watcher-usage-limit.sh`; existing tests: none changed (#690). Review fixes: only the provider's own error fields or the `run-work-order: usage limit:` line count as a limit (never free model output), the pause is capped at about 6 hours, dated reset times are handled, every provider caller honours the pause, a missing binary backs off, and the pause file write is locked and keeps the later time. The maintainer must add `scripts/test-watcher-usage-limit.sh` to `agents.test_command` (`.github/factory.yml` is protected, so it is not changed here).
+
 ## 2026-12-17
 
 ### Fixed
