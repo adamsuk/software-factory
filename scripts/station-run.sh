@@ -377,34 +377,47 @@ if $read_only; then
   echo "station-run: read-only clone of ${head_sha:0:7} at $workdir (push blocked)" >&2
 fi
 
-# A writable builder on opencode or claudecode builds in a clone of the repo the
-# work order names (#171). grok does its own clone in run-work-order.sh, and a
-# work order naming this repo keeps running in place. This path is separate from
-# the read-only one on purpose: it must keep a real push URL, so it shares none
-# of that block's no-push wiring or its guard.
-if ! $read_only && [[ "$role" == "builder" && "$provider" != "grok" && -n "$work_order" ]]; then
+# Every writable station (the foreman, a builder, anything under --writable) works
+# in a fresh clone cut from the default branch of origin, with a real push URL,
+# never in the operator's live checkout (#573, AGENTS.md section 7). A work order
+# naming another repo clones that repo (#171); otherwise this repo is cloned from
+# its own origin. grok builds are the exception: run-work-order.sh clones for
+# itself. This path is separate from the read-only one on purpose: it keeps a
+# real push URL, so it shares none of that block's no-push wiring or its guard.
+if ! $read_only && ! [[ "$role" == "builder" && "$provider" == "grok" ]]; then
   # Before any git call: an exported GIT_DIR or GIT_COMMON_DIR would redirect the
-  # origin lookup below, and self_repo decides whether this runs in place.
+  # origin lookup below, and self_repo decides which repo is cloned.
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
-  # Only the front matter's repo line, not a later `repo:` in the body.
-  target_repo=$(awk 'NR==1 && $0=="---"{fm=1;next} fm&&$0=="---"{exit} fm&&/^repo:/{sub(/^repo:[ \t]*/,"");gsub(/["\047 \r]/,"");print;exit}' "$work_order")
+  command -v git > /dev/null 2>&1 || die 2 "git not found in PATH"
+  target_repo=""
+  if [[ "$role" == "builder" && -n "$work_order" ]]; then
+    # Only the front matter's repo line, not a later `repo:` in the body.
+    target_repo=$(awk 'NR==1 && $0=="---"{fm=1;next} fm&&$0=="---"{exit} fm&&/^repo:/{sub(/^repo:[ \t]*/,"");gsub(/["\047 \r]/,"");print;exit}' "$work_order")
+  fi
   self_repo="${FACTORY_SELF_REPO:-}"
-  if [[ -z "$self_repo" ]]; then
-    self_repo=$(git -C "$here" remote get-url origin 2>/dev/null \
+  origin_url=$(git -C "$here" remote get-url origin 2> /dev/null || true)
+  if [[ -z "$self_repo" && -n "$origin_url" ]]; then
+    self_repo=$(printf '%s\n' "$origin_url" \
       | sed -E 's#(\.git)?/?$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#' || true)
   fi
   if [[ -n "$target_repo" && "$target_repo" != "$self_repo" ]]; then
     [[ "$target_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] \
       || die 2 "work order repo is not owner/repo: $target_repo"
-    command -v git > /dev/null 2>&1 || die 2 "git not found in PATH"
-    xr_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/station-xr-XXXXXX")"
-    git clone --quiet "${FACTORY_CLONE_BASE:-https://github.com}/$target_repo" "$xr_sandbox/repo" \
-      || die 7 "could not clone $target_repo"
-    workdir="$xr_sandbox/repo"
+    clone_url="${FACTORY_CLONE_BASE:-https://github.com}/$target_repo"
     repo_ctx="$target_repo"
-    echo "station-run: writable clone of $target_repo at $workdir" >&2
+  elif [[ -n "${FACTORY_CLONE_BASE:-}" && -n "$self_repo" ]]; then
+    clone_url="$FACTORY_CLONE_BASE/$self_repo"
+  elif [[ -n "$origin_url" ]]; then
+    clone_url="$origin_url"
+  else
+    die 7 "a writable $role needs a fresh clone, but this checkout has no origin to clone from"
   fi
+  xr_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/station-xr-XXXXXX")"
+  git clone --quiet "$clone_url" "$xr_sandbox/repo" \
+    || die 7 "could not clone ${repo_ctx:-$self_repo}"
+  workdir="$xr_sandbox/repo"
+  echo "station-run: writable clone of ${repo_ctx:-${self_repo:-this repo}} at $workdir" >&2
 fi
 
 # A station reading another repository must not have unqualified gh calls fall
@@ -419,8 +432,8 @@ fi
 # station reads untrusted issue text. What the container can see is exactly
 # what is mounted and forwarded below.
 #
-#   mounted   the working tree (rw: the real checkout for a writing role, the
-#             throwaway clone for a reading one), the start-of-run snapshot of
+#   mounted   the working tree (rw: a fresh clone either way, never the live
+#             checkout, #573), the start-of-run snapshot of
 #             scripts, adapters and prompts (ro), the prompt bundle (ro), and
 #             the work order file when it is outside the working tree (ro).
 #             HOME and TMPDIR are empty tmpfs mounts.
