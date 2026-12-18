@@ -837,9 +837,10 @@ build_container_command() {
   image=$(container_image) || exit 9
   network=$(container_network "$runtime") || exit 9
   proxy=$(container_proxy) || exit 9
+  container_identity build "$(field repo)" "$(field issue)" "$backend"
   container_cmd=(
     "$runtime" run --rm -i
-    --label factory.station=1
+    "${container_id_args[@]}"
     --volume "$dir:$dir"
     --volume "$order:$order:ro"
     --env HOME=/factory-home
