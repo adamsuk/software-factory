@@ -100,6 +100,56 @@ out=$(bash -c '
 grep -q 'already recorded: host-provider-missing' <<< "$out" || fail "second report not deduped: $out"
 pass
 
-tname="run-work-order echoes the limit message"
-grep -q 'usage limit: ' "$root/scripts/run-work-order.sh" || fail "missing"
+tname="run-work-order echoes the limit message (behavioural)"
+# Same extraction as run-work-order.sh, fed provider JSON.
+extract() { jq -r '((select(.is_error == true) | .result), .error) | strings' "$1" 2> /dev/null | grep -i -m1 "hit your.*limit" || true; }
+printf '%s\n' '{"is_error":true,"result":"You'"'"'ve hit your limit · resets 3pm (UTC)"}' > "$work/e1.json"
+printf '%s\n' '{"is_error":false,"result":"I said you hit your limit, nice"}' > "$work/e2.json"
+[[ -n $(extract "$work/e1.json") ]] || fail "provider error not extracted"
+[[ -z $(extract "$work/e2.json") ]] || fail "model output extracted"
+grep -q 'is_error == true' "$root/scripts/run-work-order.sh" || fail "script does not use the provider fields"
+pass
+
+tname="free model output does not count as a limit"
+printf '%s\n' '{"is_error":false,"result":"The docs say: you hit your 5-hour limit"}' > "$work/free.json"
+printf '%s\n' 'The error text says you hit your limit.' > "$work/freetxt"
+! W="$work/free.json" run 'usage_limit_in "$W"' > /dev/null 2>&1 || fail "free JSON result counted"
+! W="$work/freetxt" run 'usage_limit_in "$W"' > /dev/null 2>&1 || fail "free text counted"
+printf '%s\n' '{"error":"You'"'"'ve hit your 5-hour limit"}' > "$work/err.json"
+W="$work/err.json" run 'usage_limit_in "$W"' > /dev/null 2>&1 || fail "error field missed"
+pass
+
+tname="far-future reset is capped at about 6 hours"
+printf '%s\n' "run-work-order: usage limit: You've hit your limit · resets Dec 31, 11pm (UTC)" > "$work/far"
+ep=$(W="$work/far" run 'usage_limit_reset_epoch "$W"' 2> /dev/null)
+(( ep <= $(date +%s) + 21600 + 5 )) || fail "not capped: $ep"
+pass
+
+tname="run_grok_once resets stale flags on an early return"
+out=$(run 'GROK_LIMIT_HIT=1; GROK_HOST_MISSING=1; DRY=1; run_grok_once triage acme/software-factory 1 5 /nonexistent "$HOME/p" >/dev/null 2>&1; echo "$GROK_LIMIT_HIT$GROK_HOST_MISSING"' 2>&1 | tail -n 1)
+[[ $out == 00 ]] || fail "stale flags survived: $out"
+pass
+
+tname="every provider caller honours the pause"
+echo $(( $(date +%s) + 3000 )) > "$state/provider-pause-until"
+out=$(run 'DRY=0; run_grok review acme/software-factory 1 5 /nonexistent "$HOME/p"; echo "rc=$? hit=$GROK_LIMIT_HIT"' 2>&1)
+grep -q 'rc=1 hit=1' <<< "$out" || fail "run_grok not skipped: $out"
+rm -f "$state/provider-pause-until"
+pass
+
+tname="missing binary backs off without a usage pause"
+: > "$CALLS"
+rm -f "$state/provider-missing-until" "$state/provider-pause-until"
+run 'build_provider_problem acme/software-factory 12 1 build x' > /dev/null 2>&1
+[[ -s $state/provider-missing-until ]] || fail "no backoff recorded"
+out=$(run 'provider_paused && echo PAUSED' 2>&1)
+grep -q PAUSED <<< "$out" || fail "backoff not honoured: $out"
+rm -f "$state/provider-missing-until"
+pass
+
+tname="concurrent pause writes keep the later time"
+rm -f "$state/provider-pause-until"
+run 'write_pause_file "$STATE/provider-pause-until" 2000000000; write_pause_file "$STATE/provider-pause-until" 1900000000' > /dev/null 2>&1
+[[ $(cat "$state/provider-pause-until") == 2000000000 ]] || fail "earlier time won"
+rm -f "$state/provider-pause-until"
 pass

@@ -1213,7 +1213,7 @@ main() {
   if [[ $status -ne 0 || "$stop" != "end_turn" ]]; then
     # Echo the provider's usage-limit message (with its reset time) into this
     # script's output, so the watcher can pause instead of blocking (#690).
-    limit_line=$(jq -r '.result // .error // empty' "$dir.grok.json" "$dir.claude-raw.json" 2> /dev/null \
+    limit_line=$(jq -r '((select(.is_error == true) | .result), .error) | strings' "$dir.grok.json" "$dir.claude-raw.json" 2> /dev/null \
       | grep -i -m1 "hit your.*limit" || true)
     [[ -z $limit_line ]] || echo "run-work-order: usage limit: ${limit_line:0:300}" >&2
     die 3 "$llm_backend exit $status, stopReason $stop; see $dir.grok.json"
