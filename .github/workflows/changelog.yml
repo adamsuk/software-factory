@@ -16,4 +16,4 @@ jobs:
   # step-security/harden-runner (audit mode, pin set by the callee)
   # from the first step of the called gh-factory changelog workflow below.
   changelog:
-    uses: adamsuk/gh-factory/.github/workflows/changelog.yml@6fe317398acb62d38c2417dc67309587801a8e95 # main
+    uses: adamsuk/gh-factory/.github/workflows/changelog.yml@15da46d79ab16b8a60297698537ec2d83c490c08 # main
