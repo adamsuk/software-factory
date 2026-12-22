@@ -103,3 +103,5 @@ The lane scripts fence untrusted prompt text with `fence-untrusted.sh` (AGENTS.m
 | `FACTORY_BOARD_OPTIONS` | JSON object mapping each status name (`Triage`, `Ready`, `Building`, `Gate`, `Review`, `Merge`, `Release`, `Blocked`, `Done`) to its option id |
 
 It syncs the repos in `FACTORY_REPOS`. `board-sync.sh --once` runs one sync and exits.
+
+Dependabot pinned-SHA fix (#692): before the grok triage, `step_dependabot_triage` runs `dependabot-pin.sh` on each `factory:triage` Dependabot PR. When the PR's only failing required check fails on a test or baseline file that still pins the SHA the PR replaces, and the GitHub API confirms the new SHA is the commit of the tag in the PR's version comment, the pin is swapped and pushed (normal push, as the app bot). Anything else goes to the usual triage and maintainer report. `dependabot-pin.sh` lives in `scripts/` (not here, since `test-watcher-tree.sh` pins this directory's file list) and must sit beside `watch.sh` in the live copy; without it the step does nothing.
