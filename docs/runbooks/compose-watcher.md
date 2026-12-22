@@ -9,7 +9,7 @@ hand-prepared host of `docs/runbooks/local-watcher.md` and the Quadlet steps of
 | --- | --- |
 | `watcher-main`, `watcher-build` | The same image and `scripts/watcher/watch.sh`, with `LANE=main` and `LANE=build`. |
 | `dind` | A privileged Docker-in-Docker sidecar. Station and work-order containers run in it, never on the host's Docker daemon. The host socket is not mounted anywhere. |
-| `dind-setup` | Builds the station and proxy images inside the sidecar, creates the internal network `factory-egress`, and runs the egress proxy (`containers/egress-proxy`) on it and on `factory-egress-out`. Stations in the sidecar have no way out except the proxy and its `allowlist.txt`. |
+| `dind-setup` | Builds the station and proxy images inside the sidecar, creates the internal network `factory-egress`, and runs the egress proxy (`containers/egress-proxy`) on it and on `factory-egress-out`. Not ready if a station could reach the sidecar's Docker daemon (section 4). Stations in the sidecar have no way out except the proxy and its `allowlist.txt`. |
 
 Every service has `restart: unless-stopped`, so all come back after a crash or
 a reboot. State lives in named volumes: `factory-home` (`FACTORY_HOME`: watch
@@ -100,8 +100,30 @@ state and the ledger: do not.
 With the project up, `FACTORY_TEST_LIVE=1 scripts/test-watcher-compose.sh` runs
 the three checks of `docs/runbooks/station-container.md` section 3 from inside
 the sidecar: `api.github.com` answers 200 through the proxy, `example.com` does
-not, and nothing connects without the proxy. Without `FACTORY_TEST_LIVE` the
+not, and nothing connects without the proxy. It also checks that no container
+in the sidecar can reach the sidecar's Docker daemon. Without `FACTORY_TEST_LIVE` the
 script runs the checks that need no credentials.
+
+**The sidecar's daemon.** It listens on port 2375 with no authentication, and
+whoever reaches it controls every container and shared volume in the sidecar.
+The `dind` entrypoint in `compose.yaml` therefore adds firewall rules (IPv4 and
+IPv6) before the daemon starts: the port answers on loopback and on `eth0`, the
+Compose network the watchers use, and is dropped on every bridge inside the
+sidecar. They are added on every start, and the daemon does not start without
+them. Keep `dind` on that one network, and do not override its `entrypoint`.
+
+On every start `dind-setup` tries to reach the daemon from a station container
+on `factory-egress`. If it connects, or the check cannot run, `dind-setup`
+removes the egress proxy, so stations have no way out, logs why (and says so if
+it could not confirm the removal) and exits without becoming healthy. Read the
+reason with:
+
+```bash
+docker compose -f containers/watcher/compose.yaml logs dind-setup
+```
+
+The first `up -d` with this change recreates `dind`, which stops any station
+that is running: do it when both lanes are idle.
 
 ## 5. Upgrade the image
 
