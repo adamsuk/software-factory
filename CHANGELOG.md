@@ -22,6 +22,12 @@
 
 - `python -m factory_tui --snapshot FILE` opens a read-only full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`[bold]x[/]` shows literally). Textual is pinned in `requirements.txt`; new `factory_tui/test_app.py` drives it headless with the pilot and skips when `textual` is not importable. Existing tests: none changed (#751).
 
+## 2026-12-18
+
+### Added
+
+- Line audit report `audits/2026-12-18.md` (#21).
+
 ## 2026-12-17 (PR metrics split human review wait)
 
 ### Added
