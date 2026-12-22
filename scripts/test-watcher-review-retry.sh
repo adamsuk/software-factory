@@ -111,7 +111,7 @@ fix_case() { # $1 tag, $2 sensitive (0|1), $3 starting rounds
       GATE_IR=FIX; GATE_VERDICT=ok; GATE_MERGE=CLEAN; GATE_PROTECTED=n
       GATE_SHA=$(git -C "$w/clone" rev-parse HEAD); GATE_SHORT=${GATE_SHA:0:7}
       GATE_BRANCH=factory/703-x; GATE_TITLE=t; GATE_BODY=b; PR_SENS_WHY=protected
-      return 0
+      true
     }
     pr_in_focus() { return 0; }
     pr_is_lockfile_only() { return 1; }
