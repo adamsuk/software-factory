@@ -63,6 +63,30 @@ services:
     image: ${DIND_IMAGE:-docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce}
     privileged: true
     restart: unless-stopped
+    # The daemon has no authentication and also listens on the bridges inside
+    # the sidecar, so any station container could drive it through its gateway.
+    # Accept port 2375 only from the healthcheck (lo) and the Compose network
+    # (eth0) and drop the rest, before the daemon starts. The rules live in the
+    # container's network namespace, so every start adds them again; if one
+    # cannot be added the daemon does not start. dind-setup checks the result.
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        iptables -nL INPUT > /dev/null 2>&1 || modprobe nf_tables || :
+        if ! iptables -nL INPUT > /dev/null 2>&1; then
+          modprobe ip_tables || :
+          modprobe ip6_tables || :
+          PATH="/usr/local/sbin/.iptables-legacy:$$PATH"
+        fi
+        guard() {
+          "$$1" -A INPUT -p tcp --dport 2375 -i lo -j ACCEPT
+          "$$1" -A INPUT -p tcp --dport 2375 -i eth0 -j ACCEPT
+          "$$1" -A INPUT -p tcp --dport 2375 -j DROP
+        }
+        guard iptables
+        if [ -e /proc/net/if_inet6 ]; then guard ip6tables; fi
+        exec dockerd-entrypoint.sh
     environment:
       DOCKER_TLS_CERTDIR: ""
     volumes:
