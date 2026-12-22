@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-17 (watcher resolves CHANGELOG-only merge conflicts itself)
+## 2026-12-22 (watcher resolves CHANGELOG-only merge conflicts itself)
 
 ### Changed
 
 - `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
+
+## 2026-12-22
+
+### Added
+
+- `python -m factory_tui --snapshot FILE` opens a read-only full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`[bold]x[/]` shows literally). Textual is pinned in `requirements.txt`; new `factory_tui/test_app.py` drives it headless with the pilot and skips when `textual` is not importable. Existing tests: none changed (#751).
 
 ## 2026-12-17 (PR metrics split human review wait)
 
