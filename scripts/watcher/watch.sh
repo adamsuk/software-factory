@@ -3853,6 +3853,71 @@ step_cr_fix_comment() {
   done
 }
 
+# Deterministic CHANGELOG-only conflict resolution (#705). Merges origin/main
+# into the PR branch in the work clone; when CHANGELOG.md is the only conflict
+# and scripts/changelog-merge.sh can place the PR's added lines, commits
+# the merge and pushes it. No model call, no grok slot. Returns 0 when it pushed,
+# 1 when it left the PR untouched (the merge is aborted and the existing paths
+# report it as before).
+try_changelog_autoresolve() {
+  local repo=$1 pr=$2 branch=$3 sha=$4 base_sha=$5 sens=${6:-0}
+  local slug dir helper d tmp rc=0 conflicts
+  slug=$(repo_slug "$repo")
+  [[ -e ${STATE}/clauto-refused-${slug}-${pr}-${sha}-${base_sha} ]] && return 1
+  d=$(dirname "${BASH_SOURCE[0]}")
+  helper=${d}/../changelog-merge.sh
+  [[ -x $helper ]] || { log "changelog autoresolve: helper missing"; return 1; }
+  dir=$(ensure_work_clone "$repo") || { log "clone failed ${repo}"; return 1; }
+  git -C "$dir" checkout -B "$branch" "origin/${branch}" >/dev/null 2>&1 || return 1
+  local before="" after=""
+  if (( sens )); then
+    before=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr") || return 1
+  fi
+  rc=0
+  git -C "$dir" merge --no-edit origin/main >/dev/null 2>&1 || rc=$?
+  if (( rc == 0 )); then
+    git -C "$dir" reset --hard "origin/${branch}" >/dev/null 2>&1 || true
+    return 1
+  fi
+  conflicts=$(git -C "$dir" diff --name-only --diff-filter=U || true)
+  tmp=$(mktemp -d)
+  if [[ $conflicts != CHANGELOG.md ]] \
+      || ! git -C "$dir" show :1:CHANGELOG.md > "${tmp}/base" 2>/dev/null \
+      || ! git -C "$dir" show :2:CHANGELOG.md > "${tmp}/pr" 2>/dev/null \
+      || ! git -C "$dir" show :3:CHANGELOG.md > "${tmp}/main" 2>/dev/null \
+      || ! "$helper" "${tmp}/base" "${tmp}/pr" "${tmp}/main" > "${tmp}/out" 2> "${tmp}/err"; then
+    log "changelog autoresolve ${repo}#${pr}: refused ($(tr '\n' ' ' < "${tmp}/err" 2>/dev/null))"
+    : > "${STATE}/clauto-refused-${slug}-${pr}-${sha}-${base_sha}"
+    abort_merge "$dir" "$branch"
+    rm -rf "$tmp"
+    return 1
+  fi
+  cp "${tmp}/out" "${dir}/CHANGELOG.md"
+  rm -rf "$tmp"
+  if ! git -C "$dir" add -- CHANGELOG.md \
+      || [[ -n $(git -C "$dir" diff --name-only --diff-filter=U) ]] \
+      || ! git -C "$dir" commit -q -m "Merge origin/main into ${branch} (keep both CHANGELOG entries)"; then
+    abort_merge "$dir" "$branch"
+    return 1
+  fi
+  if (( sens )); then
+    after=$(pr_files_snapshot "$dir" HEAD "$repo" "$pr" || echo changed)
+    if [[ $after != "$before" ]]; then
+      log "changelog autoresolve ${repo}#${pr}: would change the PR's own files; not pushed"
+      git -C "$dir" reset --hard "origin/${branch}" >/dev/null 2>&1 || true
+      return 1
+    fi
+  fi
+  if git -C "$dir" push origin "$branch"; then
+    note "pushed changelog merge for ${repo}#${pr} (deterministic)"
+    DID_MUTATE=1
+    return 0
+  fi
+  log "push rejected ${repo}#${pr}; not forcing"
+  git -C "$dir" reset --hard "origin/${branch}" >/dev/null 2>&1 || true
+  return 1
+}
+
 step_conflict_fallback() {
   # Grok job. CodeRabbit was already asked. Changelog-only merge of origin/main,
   # and only for a non-protected PR whose head is still the commented SHA and
@@ -3877,6 +3942,17 @@ step_conflict_fallback() {
       continue
     fi
     if ! sha_ok "$GATE_SHA" || ! sha_ok "$GATE_BASE_SHA"; then
+      continue
+    fi
+    # Ordinary and sensitive PRs alike: try the deterministic CHANGELOG-only
+    # resolution first (#705). A refusal falls through to the paths below.
+    # A group B sensitive PR without an independent PASS + green is never
+    # touched by the watcher, so it skips the deterministic push too.
+    local auto_sens=0
+    pr_sensitive_group "$repo" "$pr" && auto_sens=1
+    if (( ! DRY )) && safe_branch "$GATE_BRANCH" \
+        && ! { (( auto_sens )) && [[ $PR_SENS_GROUP == B ]] && ! gate_pass_green; } \
+        && try_changelog_autoresolve "$repo" "$pr" "$GATE_BRANCH" "$GATE_SHA" "$GATE_BASE_SHA" "$auto_sens"; then
       continue
     fi
     marker="${STATE}/crconflict-${slug}-${pr}-${GATE_SHA}-${GATE_BASE_SHA}"
