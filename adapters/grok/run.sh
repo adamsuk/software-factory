@@ -45,9 +45,10 @@ fi
 
 [[ -n "$prompt_file" && -f "$prompt_file" ]] || die 2 "missing prompt"
 
-# The model CLI runs with tool approval off, so it starts only where
-# scripts/station-run.sh put it: in the station container (#418, #424). Run
-# directly on a host, this adapter refuses.
+# The model CLI runs with every tool call auto-approved (--always-approve, as
+# the watcher's own grok calls do), so it starts only where
+# scripts/station-run.sh put it: in the station container, which is the fence
+# (#418, #424). Run directly on a host, this adapter refuses.
 [[ "${FACTORY_STATION_CONTAINER:-}" == 1 ]] \
   || die 9 "refusing to start the grok CLI outside the station container: run the station through scripts/station-run.sh"
 
@@ -62,4 +63,16 @@ run_dir="${workdir:-$here}"
 [[ -d "$run_dir" ]] || die 2 "working directory does not exist: $run_dir"
 cd "$run_dir" || die 2 "cannot enter working directory: $run_dir"
 
-exec grok --prompt-file "$prompt_file" --rules "$(cat "$here/AGENTS.md")"
+# A headless run cannot ask for approval, so without --always-approve every
+# shell command is refused and grok still exits 0 (#504). Show the output, keep
+# a copy, and treat a refused tool call as a failure.
+out_file="$(mktemp)"
+trap 'rm -f "$out_file"' EXIT
+grok_code=0
+grok --prompt-file "$prompt_file" --rules "$(cat "$here/AGENTS.md")" --always-approve \
+  2>&1 | tee "$out_file" || grok_code=${PIPESTATUS[0]}
+# With pipefail the pipeline status is grok's or tee's; read grok's directly.
+[[ "$grok_code" -eq 0 ]] || die "$grok_code" "grok exited with status $grok_code"
+if grep -q -i -e 'headless run cannot ask for approval' -e 'permission required' "$out_file"; then
+  die 4 "grok refused a tool call (a headless run cannot ask for approval); the run did not do its work"
+fi
