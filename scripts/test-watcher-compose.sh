@@ -359,7 +359,11 @@ cat > "$sbin/docker" << 'FAKE'
 echo "docker $*" >> "$SLOG"
 case "$*" in
   "network inspect --format "*) echo "$PROBE_GATEWAY" ;;
-  "run --rm --network factory-egress "*) exit "$PROBE_EXIT" ;;
+  "run --rm --network factory-egress "*)
+    printf '%s' "${PROBE_CONNECT-0.000000}"
+    exit "$PROBE_EXIT"
+    ;;
+  "ps -aq "*) printf '%s' "${PROXY_LEFT-}" ;;
 esac
 FAKE
 for f in mkdir chown rm; do printf '#!/usr/bin/env bash\nexit 0\n' > "$sbin/$f"; done
@@ -388,8 +392,15 @@ for args in "0 172.30.0.1" "52 172.30.0.1" "125 172.30.0.1" "127 172.30.0.1" "7 
   if run_setup "${args%% *}" "${args#* }"; then fail "went on with probe exit and gateway '$args'"; fi
   if grep -q '^touch' "$work/setup.log"; then fail "marked ready with probe exit and gateway '$args'"; fi
   if grep -q '^docker run -d' "$work/setup.log"; then fail "started the proxy with probe exit and gateway '$args'"; fi
-  [[ $(tail -n 1 "$work/setup.log") == "docker rm -f factory-egress-proxy" ]] || fail "an old proxy is left running with '$args'"
+  grep -qx 'docker rm -f factory-egress-proxy' "$work/setup.log" || fail "an old proxy is left running with '$args'"
+  if grep -q 'could not confirm' "$work/setup.out"; then fail "warned although the proxy is gone"; fi
 done
+# 28 with a connect time: connected, then the answer timed out.
+if PROBE_CONNECT=0.000212 run_setup 28 172.30.0.1; then fail "went on although the probe connected before timing out"; fi
+if grep -q '^touch' "$work/setup.log"; then fail "marked ready although the probe connected before timing out"; fi
+grep -q 'can reach the Docker daemon' "$work/setup.out" || fail "the reason is not logged: $(cat "$work/setup.out")"
+if PROXY_LEFT=abc123 run_setup 0 172.30.0.1; then fail "went on with a reachable daemon"; fi
+grep -q 'could not confirm the egress proxy is gone' "$work/setup.out" || fail "a proxy that was not removed is not reported"
 pass
 
 # --- live: the proxy checks of station-container.md section 3 ---------------
@@ -423,9 +434,10 @@ else
     [[ -n $gw ]] || fail "$net has no gateway address"
     for addr in "$gw" "$eth0"; do
       code=0
-      docker compose -f "$compose" exec -T watcher-main docker run --rm --network "$net" --entrypoint curl "$station_img" \
-        -s -o /dev/null --noproxy '*' --connect-timeout 5 -m 10 "http://$addr:2375/_ping" || code=$?
-      [[ $code -eq 7 || $code -eq 28 ]] || fail "$net to $addr:2375: curl exit $code, wanted 7 or 28"
+      connected=$(docker compose -f "$compose" exec -T watcher-main docker run --rm --network "$net" --entrypoint curl "$station_img" \
+        -s -o /dev/null -w '%{time_connect}' --noproxy '*' --connect-timeout 5 -m 10 "http://$addr:2375/_ping") || code=$?
+      [[ $code:$connected == 7:0.000000 || $code:$connected == 28:0.000000 ]] ||
+        fail "$net to $addr:2375: curl exit $code, connect time $connected, wanted 7 or 28 and no connection"
     done
   done
   pass

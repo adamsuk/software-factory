@@ -114,8 +114,9 @@ them. Keep `dind` on that one network, and do not override its `entrypoint`.
 
 On every start `dind-setup` tries to reach the daemon from a station container
 on `factory-egress`. If it connects, or the check cannot run, `dind-setup`
-removes the egress proxy, so stations have no way out, logs why and exits
-without becoming healthy. Read the reason with:
+removes the egress proxy, so stations have no way out, logs why (and says so if
+it could not confirm the removal) and exits without becoming healthy. Read the
+reason with:
 
 ```bash
 docker compose -f containers/watcher/compose.yaml logs dind-setup

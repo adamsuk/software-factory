@@ -48,20 +48,21 @@ start_proxy() {
 # Succeed only when a station container ($1 is the image) on factory-egress
 # cannot connect to the sidecar's daemon, which listens on the network's gateway
 # address unless the dind service's firewall rules in compose.yaml block it.
-# Only curl's "could not connect" (7) and "timed out" (28) count as blocked: an
+# Only curl's "could not connect" (7) and "timed out" (28) count as blocked, and
+# only with a zero connect time: 28 also covers a timeout after connecting. An
 # answer, or a probe that could not run, fails.
 check_daemon_isolated() {
-  local image=$1 gateway code=0
+  local image=$1 gateway connected code=0
   gateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' factory-egress) || gateway=
   if [[ -z $gateway ]]; then
     echo "dind-setup: cannot check daemon isolation: factory-egress has no gateway address" >&2
     return 1
   fi
-  docker run --rm --network factory-egress --entrypoint curl "$image" \
-    -s -o /dev/null --noproxy '*' --connect-timeout 5 -m 10 "http://$gateway:2375/_ping" || code=$?
-  case $code in
-    7 | 28) return 0 ;;
-    0) echo "dind-setup: a container on factory-egress can reach the Docker daemon at $gateway:2375" >&2 ;;
+  connected=$(docker run --rm --network factory-egress --entrypoint curl "$image" \
+    -s -o /dev/null -w '%{time_connect}' --noproxy '*' --connect-timeout 5 -m 10 "http://$gateway:2375/_ping") || code=$?
+  case $code:$connected in
+    7:0.000000 | 28:0.000000) return 0 ;;
+    0:* | 28:?*) echo "dind-setup: a container on factory-egress can reach the Docker daemon at $gateway:2375" >&2 ;;
     *) echo "dind-setup: the daemon isolation probe was inconclusive (exit $code)" >&2 ;;
   esac
   return 1
@@ -88,6 +89,9 @@ docker network inspect factory-egress-out > /dev/null 2>&1 || docker network cre
 station_image=$(bash "$root/scripts/build-station-image.sh" --print station | sed -n 's/.* --tag \([^ ]*\) .*/\1/p')
 if ! check_daemon_isolated "$station_image"; then
   docker rm -f factory-egress-proxy > /dev/null 2>&1 || true
+  if ! left=$(docker ps -aq --filter 'name=^factory-egress-proxy$') || [[ -n $left ]]; then
+    echo "dind-setup: could not confirm the egress proxy is gone; running stations may still have egress" >&2
+  fi
   exit 1
 fi
 
