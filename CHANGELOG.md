@@ -6,6 +6,12 @@
 
 - Station and builder containers now get `--name factory-<kind>-<repo>-<ref>-<UTC time>` (`factory-station-<time>` when the kind or ref is unknown) and the labels `factory.kind`, `factory.repo`, `factory.ref`, `factory.provider` and `factory.started`, besides `factory.station=1`, so `docker ps` shows the job, repo and issue. What runs, its network, mounts and security options are unchanged. New cases in `scripts/test-run-work-order-container.sh` and `scripts/test-station-run.sh`; existing tests: none changed (#641).
 
+## 2026-12-22 (Grok roles can run shell commands headless in the station container)
+
+### Fixed
+
+- `adapters/grok/run.sh` now passes `--always-approve` to the `grok` CLI for non-builder roles, as the watcher's own calls do, so foreman, intake and reviewer can run `gh` and `scripts/station-post.sh` inside the station container (the container-only guard, exit 9, is unchanged). A run whose output shows a refused tool call ("a headless run cannot ask for approval") now exits 4 with a `grok-adapter:` message instead of 0 (only the "was not run, as a headless run cannot ask for approval" line counts, so prose that merely quotes the phrase or says "permission required" does not trip it), and grok's own non-zero exit code is kept. The misleading "tool approval off" comment is corrected. New cases in `scripts/test-adapters.sh`; no existing assertion changed (#504).
+
 ## 2026-12-22 (watcher resolves CHANGELOG-only merge conflicts itself)
 
 ### Changed
@@ -24,9 +30,19 @@
 
 - Station and work-order containers can no longer reach the Docker daemon of the Compose watcher's `dind` sidecar. The daemon listens on port 2375 without authentication, and a container on `factory-egress` could reach it through the bridge gateway, start containers outside the allowlist and mount the shared volumes. The `dind` entrypoint in `containers/watcher/compose.yaml` now accepts the port only from loopback and the Compose network, and the daemon does not start if the rules cannot be added. `containers/watcher/dind-setup.sh` probes the daemon from a station container on every start; if it connects, or the check cannot run, it removes the egress proxy and does not become ready. Deploy with `docker compose up -d --build` while both lanes are idle, because it recreates `dind`. New cases in `scripts/test-watcher-compose.sh`; no existing assertion changed.
 
+### Fixed
+
+- A FIX verdict from the independent review is shown to complete the fix and re-review loop with `FACTORY_PROVIDER=claudecode`, on ordinary and sensitive PRs alike: `scripts/test-watcher-review-retry.sh` gains a FIX round trip (fix run through the claudecode adapter, round counted, push, new head left without a verdict so it is reviewed again). The 3-round cap and `scoped_fix_enforce` are unchanged, and `scripts/watcher/watch.sh` needed no code change. Existing tests: none changed, new cases only (#703).
+
 ### Added
 
 - `python -m factory_tui --snapshot FILE` opens a read-only full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`[bold]x[/]` shows literally). Textual is pinned in `requirements.txt`; new `factory_tui/test_app.py` drives it headless with the pilot and skips when `textual` is not importable. Existing tests: none changed (#751).
+
+## 2026-12-18
+
+### Added
+
+- Line audit report `audits/2026-12-18.md` (#21).
 
 ## 2026-12-17 (PR metrics split human review wait)
 
