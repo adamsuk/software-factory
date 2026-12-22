@@ -414,6 +414,16 @@ if [[ -n "${repo_ctx:-}" ]]; then
   export GH_REPO="$repo_ctx"
 fi
 
+# What `docker ps` shows for this container (#641): the job, repo and issue.
+case "$role" in
+  intake) FACTORY_STATION_KIND=triage ;;
+  reviewer) FACTORY_STATION_KIND=review ;;
+  *) FACTORY_STATION_KIND=$role ;;
+esac
+FACTORY_STATION_REPO=${repo_ctx:-${GH_REPO:-}}
+FACTORY_STATION_REF=${issue:-}
+export FACTORY_STATION_KIND FACTORY_STATION_REPO FACTORY_STATION_REF
+
 # Every station runs in a fresh container on the restricted network (#418,
 # #424), never on this host: the adapters switch tool approval off, and a
 # station reads untrusted issue text. What the container can see is exactly
