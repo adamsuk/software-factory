@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-18
+
+### Added
+
+- Line audit report `audits/2026-12-18.md` (#21).
+
 ## 2026-12-17 (usage limit pauses the lanes)
 
 ### Fixed
