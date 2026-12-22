@@ -300,4 +300,50 @@ ce_cmd opencode FACTORY_MODEL FACTORY_MODEL=ollama/m > /dev/null 2>&1 || code=$?
 [[ $code -eq 9 ]] || fail "opencode with no key and no config should exit 9, got $code"
 pass
 
+# --- grok: flags locked, refused tool call fails (#504) ----------------------
+tname="grok non-builder role passes --prompt-file, --rules and --always-approve"
+rm -f "$MOCK/grok.argv"
+make_fake grok "--prompt-file"
+run_adapter grok --role foreman --prompt "$prompt" > /dev/null
+argv=$(argv_of grok)
+assert_contains "$argv" "--prompt-file $prompt "
+assert_contains "$argv" "--rules "
+assert_contains "$argv" "--always-approve"
+pass
+
+tname="grok --always-approve is not passed outside the station container"
+rm -f "$MOCK/grok.argv"
+code=0
+out=$(env -u FACTORY_STATION_CONTAINER PATH="$BIN:$PATH" bash "$root_dir/adapters/grok/run.sh" --role foreman --prompt "$prompt" 2>&1) || code=$?
+[[ $code -eq 9 ]] || fail "expected exit 9 outside the container, got $code"
+[[ ! -e "$MOCK/grok.argv" ]] || fail "grok was started outside the container"
+pass
+
+tname="grok refused tool call exits non-zero even when grok exits 0"
+make_fake grok "--prompt-file"
+sed -i 's|^exit 0$|echo "permission required: Execute gh was not run, as a headless run cannot ask for approval"; exit 0|' "$BIN/grok"
+code=0
+out=$(run_adapter grok --role foreman --prompt "$prompt") || code=$?
+[[ $code -ne 0 ]] || fail "refused tool call exited 0"
+assert_contains "$out" "grok-adapter:"
+assert_contains "$out" "cannot ask for approval"
+pass
+
+tname="grok output that only quotes the refusal phrase is not a refusal"
+make_fake grok "--prompt-file"
+# shellcheck disable=SC2016  # backticks are literal text for the fake grok script
+sed -i 's|^exit 0$|echo "permission required is a phrase; the text `was not run, as a headless run cannot ask for approval` is quoted here"; exit 0|' "$BIN/grok"
+code=0
+out=$(run_adapter grok --role foreman --prompt "$prompt") || code=$?
+[[ $code -eq 0 ]] || fail "quoted phrase treated as refusal, exit $code"
+pass
+
+tname="grok keeps its own non-zero exit code"
+make_fake grok "--prompt-file"
+sed -i 's|^exit 0$|exit 7|' "$BIN/grok"
+code=0
+out=$(run_adapter grok --role foreman --prompt "$prompt") || code=$?
+[[ $code -eq 7 ]] || fail "expected exit 7, got $code"
+pass
+
 echo "all adapter tests passed"

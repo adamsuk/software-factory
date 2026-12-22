@@ -6,6 +6,12 @@
 
 - A work order may name one post-deploy check in its front matter: `post_deploy_url` (an http(s) URL), `post_deploy_status` (expected status, default 200) and optional `post_deploy_contains` (text the body must hold). New `scripts/check-post-deploy.sh` does a plain GET and exits 1 on a mismatch or an unreachable server; it prints no headers or body. The watcher's `mark_linked_done` now applies `factory:done` only when the work order names no check or the check passed; otherwise the label is left as is and the watcher notes it. New offline `scripts/test-check-post-deploy.sh` and `scripts/test-post-deploy-gate.sh` (fake local server); no existing test changed (#231).
 
+## 2026-12-22 (Grok roles can run shell commands headless in the station container)
+
+### Fixed
+
+- `adapters/grok/run.sh` now passes `--always-approve` to the `grok` CLI for non-builder roles, as the watcher's own calls do, so foreman, intake and reviewer can run `gh` and `scripts/station-post.sh` inside the station container (the container-only guard, exit 9, is unchanged). A run whose output shows a refused tool call ("a headless run cannot ask for approval") now exits 4 with a `grok-adapter:` message instead of 0 (only the "was not run, as a headless run cannot ask for approval" line counts, so prose that merely quotes the phrase or says "permission required" does not trip it), and grok's own non-zero exit code is kept. The misleading "tool approval off" comment is corrected. New cases in `scripts/test-adapters.sh`; no existing assertion changed (#504).
+
 ## 2026-12-22 (watcher resolves CHANGELOG-only merge conflicts itself)
 
 ### Changed
