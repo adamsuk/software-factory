@@ -6,7 +6,17 @@
 
 - `scripts/station-run.sh` now gives every writable station (the foreman, a builder, `--writable`) a fresh clone from origin's default branch with a real push URL, whatever the target repo, and mounts only that clone read-write. Before, a foreman or same-repo builder ran in the operator's live checkout and could switch its branch and leave files modified (seen on #520, PR #572). The clone path is printed as `station-run: writable-clone-path <path>`. grok builders are unchanged (`run-work-order.sh` clones itself). Three existing assertions in `scripts/test-station-run.sh` that required running in place were inverted, and a new case covers the foreman and a same-repo builder; these need the maintainer's review (AGENTS.md section 5) (#573).
 
+## 2026-12-22 (watcher fixes a Dependabot pinned-SHA failure)
+
+### Added
+
+- The watcher now repairs one narrow Dependabot failure: a PR whose only failing required check fails because a test or baseline file pins the exact SHA the PR replaces. New `scripts/dependabot-pin.sh` confirms through the GitHub API that the PR's new SHA is the commit of the tag in the PR's version comment, then swaps that pin (and nothing else) in a test or baseline file and commits it as `software-factory-line[bot]`; `step_dependabot_triage` pushes it with a normal push. A tag/SHA mismatch, a second failing check, a pin outside test or baseline files, or no version comment leaves the PR to the existing triage and maintainer report, unchanged. New offline `scripts/test-watcher-dependabot-pin.sh` (matching pin, mismatch, unrelated failure). Touches watcher code (`scripts/watcher/**`), a protected path (AGENTS.md section 5), so it needs the maintainer's approval; `agents.test_command` in `.github/factory.yml` is unchanged and the `tests` job picks the new script up by glob (#692).
+
 ## 2026-12-22
+
+### Security
+
+- Station and work-order containers can no longer reach the Docker daemon of the Compose watcher's `dind` sidecar. The daemon listens on port 2375 without authentication, and a container on `factory-egress` could reach it through the bridge gateway, start containers outside the allowlist and mount the shared volumes. The `dind` entrypoint in `containers/watcher/compose.yaml` now accepts the port only from loopback and the Compose network, and the daemon does not start if the rules cannot be added. `containers/watcher/dind-setup.sh` probes the daemon from a station container on every start; if it connects, or the check cannot run, it removes the egress proxy and does not become ready. Deploy with `docker compose up -d --build` while both lanes are idle, because it recreates `dind`. New cases in `scripts/test-watcher-compose.sh`; no existing assertion changed.
 
 ### Added
 
