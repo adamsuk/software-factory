@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the factory TUI tests (model, collect; standard-library unittest). Never skips.
+# Runs the factory TUI tests (model, collect, app; standard-library unittest). The Textual app tests skip when textual is not installed.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 command -v python3 >/dev/null 2>&1 || {
