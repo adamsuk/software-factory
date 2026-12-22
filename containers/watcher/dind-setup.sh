@@ -4,6 +4,8 @@
 # networks of docs/runbooks/station-container.md section 2 there, and runs the
 # egress proxy on both. Station containers started by the watchers then sit on
 # factory-egress, which is internal: the proxy is their only way out.
+# Before that it checks that a container on factory-egress cannot reach the
+# sidecar's daemon, and stops, not ready and with no proxy, when one can.
 # Idempotent. Marks itself ready with /tmp/dind-setup.ready for the healthcheck.
 set -euo pipefail
 
@@ -43,7 +45,29 @@ start_proxy() {
   docker network connect factory-egress factory-egress-proxy
 }
 
-# Sourced by scripts/test-watcher-compose.sh for the function above only.
+# Succeed only when a station container ($1 is the image) on factory-egress
+# cannot connect to the sidecar's daemon, which listens on the network's gateway
+# address unless the dind service's firewall rules in compose.yaml block it.
+# Only curl's "could not connect" (7) and "timed out" (28) count as blocked: an
+# answer, or a probe that could not run, fails.
+check_daemon_isolated() {
+  local image=$1 gateway code=0
+  gateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' factory-egress) || gateway=
+  if [[ -z $gateway ]]; then
+    echo "dind-setup: cannot check daemon isolation: factory-egress has no gateway address" >&2
+    return 1
+  fi
+  docker run --rm --network factory-egress --entrypoint curl "$image" \
+    -s -o /dev/null --noproxy '*' --connect-timeout 5 -m 10 "http://$gateway:2375/_ping" || code=$?
+  case $code in
+    7 | 28) return 0 ;;
+    0) echo "dind-setup: a container on factory-egress can reach the Docker daemon at $gateway:2375" >&2 ;;
+    *) echo "dind-setup: the daemon isolation probe was inconclusive (exit $code)" >&2 ;;
+  esac
+  return 1
+}
+
+# Sourced by scripts/test-watcher-compose.sh for the functions above only.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 rm -f /tmp/dind-setup.ready
@@ -58,6 +82,14 @@ bash "$root/scripts/build-station-image.sh"
 
 docker network inspect factory-egress > /dev/null 2>&1 || docker network create --internal factory-egress
 docker network inspect factory-egress-out > /dev/null 2>&1 || docker network create factory-egress-out
+
+# Fail closed: without the proxy a station has no way out, so also remove one
+# left running by an earlier start.
+station_image=$(bash "$root/scripts/build-station-image.sh" --print station | sed -n 's/.* --tag \([^ ]*\) .*/\1/p')
+if ! check_daemon_isolated "$station_image"; then
+  docker rm -f factory-egress-proxy > /dev/null 2>&1 || true
+  exit 1
+fi
 
 start_proxy
 
