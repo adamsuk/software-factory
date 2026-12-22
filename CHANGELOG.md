@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-12-17 (name and label station containers)
+## 2026-12-22 (name and label station containers)
 
 ### Added
 
 - Station and builder containers now get `--name factory-<kind>-<repo>-<ref>-<UTC time>` (`factory-station-<time>` when the kind or ref is unknown) and the labels `factory.kind`, `factory.repo`, `factory.ref`, `factory.provider` and `factory.started`, besides `factory.station=1`, so `docker ps` shows the job, repo and issue. What runs, its network, mounts and security options are unchanged. New cases in `scripts/test-run-work-order-container.sh` and `scripts/test-station-run.sh`; existing tests: none changed (#641).
+
+## 2026-12-22
+
+### Added
+
+- `python -m factory_tui --snapshot FILE` opens a read-only full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`[bold]x[/]` shows literally). Textual is pinned in `requirements.txt`; new `factory_tui/test_app.py` drives it headless with the pilot and skips when `textual` is not importable. Existing tests: none changed (#751).
 
 ## 2026-12-17 (PR metrics split human review wait)
 

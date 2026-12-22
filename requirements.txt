@@ -1,2 +1,4 @@
 # Factory YAML parsing in the review and gate scripts.
 PyYAML>=6.0,<7
+# Full-screen factory TUI (Textual; pinned here).
+textual==1.0.0
