@@ -6,6 +6,12 @@
 
 - Station and builder containers now get `--name factory-<kind>-<repo>-<ref>-<UTC time>` (`factory-station-<time>` when the kind or ref is unknown) and the labels `factory.kind`, `factory.repo`, `factory.ref`, `factory.provider` and `factory.started`, besides `factory.station=1`, so `docker ps` shows the job, repo and issue. What runs, its network, mounts and security options are unchanged. New cases in `scripts/test-run-work-order-container.sh` and `scripts/test-station-run.sh`; existing tests: none changed (#641).
 
+## 2026-12-22 (watcher resolves CHANGELOG-only merge conflicts itself)
+
+### Changed
+
+- `scripts/watcher/watch.sh` now resolves a DIRTY factory PR whose only conflict is `CHANGELOG.md` without a model call, for ordinary and sensitive PRs alike: it merges `origin/main` into the PR branch and pushes the bot merge commit, using the new `scripts/changelog-merge.sh`. The result is main's file plus the lines the PR added; a new dated section from the PR goes above main's newest section and is re-dated to today (Europe/London), or its `###` subsections merge into an existing bare `## <today>` section. A PR that changes or removes existing CHANGELOG lines, or conflicts on any other file, is left untouched and reported as before. The new head gets a fresh independent review. New `scripts/test-watcher-changelog-conflict.sh` (picked up by the `scripts/test-*.sh` glob; the work order's explicit `test_command` list in `.github/factory.yml` needs the maintainer to add it). Touches watcher code, a protected path, so it needs the maintainer's approval (#705).
+
 ## 2026-12-22 (watcher fixes a Dependabot pinned-SHA failure)
 
 ### Added
