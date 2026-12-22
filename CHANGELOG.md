@@ -24,6 +24,10 @@
 
 - Station and work-order containers can no longer reach the Docker daemon of the Compose watcher's `dind` sidecar. The daemon listens on port 2375 without authentication, and a container on `factory-egress` could reach it through the bridge gateway, start containers outside the allowlist and mount the shared volumes. The `dind` entrypoint in `containers/watcher/compose.yaml` now accepts the port only from loopback and the Compose network, and the daemon does not start if the rules cannot be added. `containers/watcher/dind-setup.sh` probes the daemon from a station container on every start; if it connects, or the check cannot run, it removes the egress proxy and does not become ready. Deploy with `docker compose up -d --build` while both lanes are idle, because it recreates `dind`. New cases in `scripts/test-watcher-compose.sh`; no existing assertion changed.
 
+### Fixed
+
+- A FIX verdict from the independent review is shown to complete the fix and re-review loop with `FACTORY_PROVIDER=claudecode`, on ordinary and sensitive PRs alike: `scripts/test-watcher-review-retry.sh` gains a FIX round trip (fix run through the claudecode adapter, round counted, push, new head left without a verdict so it is reviewed again). The 3-round cap and `scoped_fix_enforce` are unchanged, and `scripts/watcher/watch.sh` needed no code change. Existing tests: none changed, new cases only (#703).
+
 ### Added
 
 - `python -m factory_tui --snapshot FILE` opens a read-only full-screen Textual app showing the header and the five sections from `factory_tui/model.py`; `q` quits. Issue and PR text renders as plain text (`[bold]x[/]` shows literally). Textual is pinned in `requirements.txt`; new `factory_tui/test_app.py` drives it headless with the pilot and skips when `textual` is not importable. Existing tests: none changed (#751).
