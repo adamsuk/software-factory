@@ -6,6 +6,12 @@
 
 - The watcher now repairs one narrow Dependabot failure: a PR whose only failing required check fails because a test or baseline file pins the exact SHA the PR replaces. New `scripts/dependabot-pin.sh` confirms through the GitHub API that the PR's new SHA is the commit of the tag in the PR's version comment, then swaps that pin (and nothing else) in a test or baseline file and commits it as `software-factory-line[bot]`; `step_dependabot_triage` pushes it with a normal push. A tag/SHA mismatch, a second failing check, a pin outside test or baseline files, or no version comment leaves the PR to the existing triage and maintainer report, unchanged. New offline `scripts/test-watcher-dependabot-pin.sh` (matching pin, mismatch, unrelated failure). Touches watcher code (`scripts/watcher/**`), a protected path (AGENTS.md section 5), so it needs the maintainer's approval; `agents.test_command` in `.github/factory.yml` is unchanged and the `tests` job picks the new script up by glob (#692).
 
+## 2026-12-17 (PR metrics split human review wait)
+
+### Added
+
+- `scripts/factory-pr-metrics.sh` now prints time to first human review (median, p75, over 24h, sample, omitted) separately for agent-authored PRs (`[bot]` logins and GitHub Apps) and human-authored PRs. It also prints the wait before a human picks a PR up apart from the time in human review (first human event to first human approval or changes-requested review). The bot rule is unchanged and the overall rows stay. It now asks `gh pr list` for the `author` field. New cases in `scripts/test-factory-pr-metrics.sh` (fixture data and new cases only; no existing assertion changed except the `gh pr list --json` field list) (#652).
+
 ## 2026-12-17 (usage limit pauses the lanes)
 
 ### Fixed
