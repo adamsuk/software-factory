@@ -6,6 +6,12 @@
 
 - `scripts/station-run.sh` now gives every writable station (the foreman, a builder, `--writable`) a fresh clone from origin's default branch with a real push URL, whatever the target repo, and mounts only that clone read-write. Before, a foreman or same-repo builder ran in the operator's live checkout and could switch its branch and leave files modified (seen on #520, PR #572). The clone path is printed as `station-run: writable-clone-path <path>`. grok builders are unchanged (`run-work-order.sh` clones itself). Three existing assertions in `scripts/test-station-run.sh` that required running in place were inverted, and a new case covers the foreman and a same-repo builder; these need the maintainer's review (AGENTS.md section 5) (#573).
 
+## 2026-12-22 (Grok roles can run shell commands headless in the station container)
+
+### Fixed
+
+- `adapters/grok/run.sh` now passes `--always-approve` to the `grok` CLI for non-builder roles, as the watcher's own calls do, so foreman, intake and reviewer can run `gh` and `scripts/station-post.sh` inside the station container (the container-only guard, exit 9, is unchanged). A run whose output shows a refused tool call ("a headless run cannot ask for approval") now exits 4 with a `grok-adapter:` message instead of 0 (only the "was not run, as a headless run cannot ask for approval" line counts, so prose that merely quotes the phrase or says "permission required" does not trip it), and grok's own non-zero exit code is kept. The misleading "tool approval off" comment is corrected. New cases in `scripts/test-adapters.sh`; no existing assertion changed (#504).
+
 ## 2026-12-22 (watcher resolves CHANGELOG-only merge conflicts itself)
 
 ### Changed
