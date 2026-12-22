@@ -5753,6 +5753,44 @@ apply_dependabot_fix() {
   return 0
 }
 
+# Pinned-SHA fix (#692). A dependabot PR whose only failing required check fails
+# on a test or baseline pin of the SHA it replaces gets that pin updated, after
+# dependabot-pin.sh confirms through the API that the new SHA is the tag's
+# commit. Returns 0 only when a fix commit was pushed; any other outcome leaves
+# the PR to the normal triage and the maintainer report, unchanged.
+dependabot_pin_try() {
+  local repo=$1 pr=$2 sha=$3 branch=$4 dir helper candidate rc=0
+  # Flat live copy: beside this script. Repo tree: scripts/dependabot-pin.sh.
+  helper=""
+  for candidate in "$(dirname "${BASH_SOURCE[0]}")/dependabot-pin.sh" "$(dirname "${BASH_SOURCE[0]}")/../dependabot-pin.sh"; do
+    [[ -f $candidate ]] && { helper=$candidate; break; }
+  done
+  [[ -n $helper ]] || return 1
+  safe_branch "$branch" || return 1
+  dir=$(ensure_work_clone "$repo") || return 1
+  git -C "$dir" merge --abort >/dev/null 2>&1 || true
+  git -C "$dir" rebase --abort >/dev/null 2>&1 || true
+  git -C "$dir" reset --hard >/dev/null 2>&1 || true
+  git -C "$dir" clean -fd >/dev/null 2>&1 || true
+  GATE_SHA=$sha
+  GATE_BRANCH=$branch
+  checkout_pr_head "$dir" "$pr" >>"$LOG" 2>&1 || return 1
+  [[ $(git -C "$dir" rev-parse HEAD) == "$sha" ]] || return 1
+  FACTORY_PIN_AUTHOR="${FACTORY_LOGIN:-software-factory-line[bot]}" \
+    bash "$helper" "$repo" "$pr" "$dir" 2>>"$LOG" || rc=$?
+  if (( rc != 0 )); then
+    dependabot_reset_tree "$dir" "$sha"
+    return 1
+  fi
+  if timeout 120 git -C "$dir" push origin "HEAD:${branch}" >>"$LOG" 2>&1; then
+    log "dependabot pin fix pushed ${repo}#${pr}"
+    return 0
+  fi
+  log "dependabot pin fix push rejected ${repo}#${pr}; not forcing"
+  dependabot_reset_tree "$dir" "$sha"
+  return 1
+}
+
 step_dependabot_triage() {
   # After build, before issue triage. One grok slot per open dependabot PR
   # labelled factory:triage, oldest first. Never merges. Does not treat a
@@ -5825,6 +5863,10 @@ step_dependabot_triage() {
     fi
     if (( mrc == 2 )); then
       log "dependabot triage skip ${repo}#${pr}: could not read comments"
+      continue
+    fi
+    if (( ! DRY )) && dependabot_pin_try "$repo" "$pr" "$sha" "$branch"; then
+      DID_MUTATE=1
       continue
     fi
     if ! grok_job_available 1 "$repo" "$pr"; then
