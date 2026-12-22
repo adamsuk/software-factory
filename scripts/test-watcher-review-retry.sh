@@ -74,3 +74,99 @@ grep -q 'if ! ir_save_result' "$src" || fail "loop does not check ir_save_result
 grep -q 'ir_record_failure "\$repo" "\$pr" "\$GATE_SHA"' "$src" || fail "loop does not record failures"
 grep -q 'if ir_attempts_exhausted' "$src" || fail "loop does not check the cap"
 pass "review loop is wired to the retry path"
+
+# --- FIX round trip on claudecode (#703) ------------------------------------
+# step_fix_fallback runs with FACTORY_PROVIDER=claudecode for an ordinary PR
+# and a sensitive PR: the fix run starts (run_grok kind fix, which routes to
+# the provider adapter), the fix is pushed, a round is counted, and the new
+# head has no verdict yet, so step_independent_review reviews it again. The
+# cap and scoped_fix_enforce are exercised, not changed.
+{
+  for f in read_rounds sha_ok ir_result_file safe_branch step_fix_fallback; do
+    extract "$f"
+  done
+} > "$work/fix-fns.sh"
+grep -q 'step_fix_fallback()' "$work/fix-fns.sh" || fail "extract missed step_fix_fallback"
+
+# shellcheck disable=SC2034,SC2329,SC2016
+fix_case() { # $1 tag, $2 sensitive (0|1), $3 starting rounds
+  local tag=$1 is_sens=$2 rounds=$3
+  (
+    export FACTORY_PROVIDER=claudecode
+    w="$work/fix-$tag"; mkdir -p "$w/state" "$w/cycle" "$w/origin"
+    git init -q --bare "$w/remote.git"
+    git init -q -b factory/703-x "$w/clone"
+    git -C "$w/clone" config user.name t; git -C "$w/clone" config user.email t@e.com
+    echo one > "$w/clone/a.txt"; git -C "$w/clone" add -A; git -C "$w/clone" commit -q -m init
+    git -C "$w/clone" remote add origin "$w/remote.git"; git -C "$w/clone" push -q origin factory/703-x
+    git -C "$w/clone" fetch -q origin
+    STATE="$w/state"; CYCLE_DIR="$w/cycle"; DRY=0; DID_MUTATE=0
+    PR_IDS=("acme/x|7"); : > "$w/calls"
+    printf '%s\n' "$rounds" > "$STATE/rounds-acme_x-7"
+    repo_slug() { printf '%s' "${1//\//_}"; }
+    log() { :; }
+    note() { :; }
+    needs_scott() { echo "needs_scott $1" >> "$w/calls"; }
+    merge_gate() {
+      GATE_IR=FIX; GATE_VERDICT=ok; GATE_MERGE=CLEAN; GATE_PROTECTED=n
+      GATE_SHA=$(git -C "$w/clone" rev-parse HEAD); GATE_SHORT=${GATE_SHA:0:7}
+      GATE_BRANCH=factory/703-x; GATE_TITLE=t; GATE_BODY=b; PR_SENS_WHY=protected
+      true
+    }
+    pr_in_focus() { return 0; }
+    pr_is_lockfile_only() { return 1; }
+    pr_is_sensitive() { (( is_sens )); }
+    pr_needs_coderabbit() { return 1; }
+    ir_list_text() { echo "- Review: fix a.txt"; }
+    fetch_unresolved_threads() { :; }
+    grok_job_available() { return 0; }
+    ensure_work_clone() { printf '%s' "$w/clone"; }
+    coderabbit_commit_shas() { :; }
+    pr_original_files() { echo a.txt; }
+    scoped_fix_enforce() { echo "enforce" >> "$w/calls"; return 0; }
+    worktree_protected_paths() { :; }
+    write_untrusted_block() { :; }
+    comment_pr() { echo "comment $2 $3" >> "$w/calls"; }
+    state_age_secs() { echo 0; }
+    record_red_check() { return 0; }
+    run_grok() { echo "run_grok $1 provider=$FACTORY_PROVIDER" >> "$w/calls"; echo two > "$5/a.txt"; }
+    # shellcheck disable=SC1091
+    source "$work/fix-fns.sh"
+    old=$(git -C "$w/clone" rev-parse HEAD)
+    step_fix_fallback
+    echo "$old" > "$w/old"
+    git -C "$w/clone" rev-parse HEAD > "$w/new"
+    cat "$STATE/rounds-acme_x-7" > "$w/rounds_after"
+  )
+}
+
+fix_case ordinary 0 0
+w="$work/fix-ordinary"
+grep -q 'run_grok fix provider=claudecode' "$w/calls" || fail "claudecode FIX on an ordinary PR did not start the fix run"
+! grep -q '^enforce' "$w/calls" || fail "ordinary PR used the sensitive scope check"
+[[ $(cat "$w/rounds_after") == 1 ]] || fail "ordinary fix did not count a round"
+[[ $(cat "$w/old") != "$(cat "$w/new")" ]] || fail "ordinary fix made no new head"
+git -C "$w/remote.git" rev-parse factory/703-x | grep -q "$(cat "$w/new")" || fail "ordinary fix not pushed"
+grep -q 'comment 7 @coderabbitai full review' "$w/calls" || fail "no re-review request after the fix"
+[[ ! -e $(ir_result_file acme/x 7 "$(cat "$w/new")" 2>/dev/null || echo /nonexistent) ]] || fail "new head already has a verdict"
+pass "claudecode FIX on an ordinary PR runs the fix and leaves the new head for review"
+
+fix_case sensitive 1 1
+w="$work/fix-sensitive"
+grep -q 'run_grok fix provider=claudecode' "$w/calls" || fail "claudecode FIX on a sensitive PR did not start the fix run"
+grep -q '^enforce' "$w/calls" || fail "sensitive PR skipped scoped_fix_enforce"
+[[ $(cat "$w/rounds_after") == 2 ]] || fail "sensitive fix did not count a round"
+[[ $(cat "$w/old") != "$(cat "$w/new")" ]] || fail "sensitive fix made no new head"
+pass "claudecode FIX on a sensitive PR runs the scoped fix and counts the round"
+
+fix_case capped 0 3
+w="$work/fix-capped"
+! grep -q 'run_grok' "$w/calls" || fail "fix ran past the 3-round cap"
+pass "the 3-round cap still stops the fix run"
+
+# Wiring: the new head's review and the fix path are provider-neutral.
+# shellcheck disable=SC2016
+grep -q 'fix) provider=${FACTORY_PROVIDER:-grok}' "$src" || fail "fix call site is not provider-routed"
+# shellcheck disable=SC2016
+grep -q 'review|dependabot-triage) provider=${FACTORY_PROVIDER:-grok}' "$src" || fail "review call site is not provider-routed"
+pass "fix and review call sites both follow FACTORY_PROVIDER"
