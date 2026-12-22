@@ -30,9 +30,15 @@ the strength of a provider that cannot complete it.
 The grok builder clones into the bench root — `$FACTORY_WORKSPACE` (default
 `FACTORY_WORKSPACE=/workspace`), with a loud fallback when that is unusable
 (#154). The other two
-edit the checkout in place when the work order names this repo, and a clone
-(`/tmp/station-xr-*`, removed on exit, real push URL, `GH_REPO` set) when it
-names another. They still leave edits only: no commit, push or pull request.
+work in a fresh clone of the target repo, cut from its default branch, with a
+real push URL (`/tmp/station-xr-*`, `GH_REPO` set when the work order names
+another repo). That holds for the foreman too, and for a same-repo builder: no
+writable station ever works in, or gets a read-write mount of, the operator's
+live checkout (#573, AGENTS.md section 7). `station-run.sh` leaves the clone in
+place and prints `station-run: writable-clone-path <path>` on stdout, so
+whoever reads that line owns the clone, commits and pushes from it (the
+foreman's work order included) and removes it. They still leave edits only: no
+commit, push or pull request.
 For reading roles, `scripts/station-run.sh`'s read-only/writable
 decision is the only thing standing between a reading role and the real repo.
 
@@ -55,7 +61,7 @@ and nothing enforced it (#142).
 | `reviewer` | no | `--read-only`, set by `foreman-orchestrate.sh review` |
 | `monitor` | no | `--read-only`; its scripts are read-only already |
 | `auditor` | no | `--read-only`; prints the audit and the `Line audit` workflow records it |
-| `foreman` | **yes** | writes the work order to `agents/work-orders/` (`agents/roles/foreman.md` step 3), so it runs in the repo |
+| `foreman` | **yes** | writes the work order to `agents/work-orders/` (`agents/roles/foreman.md` step 3), so it runs in a fresh clone of the repo and commits and pushes the work order from there (#573) |
 | `builder` | **yes** | changes the files a work order asks for; `--read-only` is refused for it. `scripts/run-work-order.sh --push` also requires the issue to be on `factory:building` (run `station-post.sh pickup` first) and exits 8 before `git push` otherwise (#563) |
 
 `scripts/station-run.sh` runs the reading roles — `intake`, `research`,
