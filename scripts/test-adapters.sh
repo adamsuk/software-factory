@@ -331,6 +331,7 @@ pass
 
 tname="grok output that only quotes the refusal phrase is not a refusal"
 make_fake grok "--prompt-file"
+# shellcheck disable=SC2016  # backticks are literal text for the fake grok script
 sed -i 's|^exit 0$|echo "permission required is a phrase; the text `was not run, as a headless run cannot ask for approval` is quoted here"; exit 0|' "$BIN/grok"
 code=0
 out=$(run_adapter grok --role foreman --prompt "$prompt") || code=$?
