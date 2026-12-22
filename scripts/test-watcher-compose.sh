@@ -278,6 +278,7 @@ run_start_proxy() { # extra entries (may be empty)
   : > "$dlog"
   rm -f "$work/copied"
   (
+    # shellcheck disable=SC2030 # only this subshell gets the fake
     export PATH="$work/dbin:$PATH" DLOG="$dlog" DCOPIED="$work/copied" DOCKER_HOST=tcp://fake:2375
     export FACTORY_REPO_ROOT="$root_dir"
     cd "$root_dir" # names like adapters and containers, for a glob to match
@@ -306,6 +307,102 @@ start_line=$(grep -n '^docker start' "$dlog" | cut -d: -f1)
 [[ -n $cp_line && -n $start_line && $cp_line -lt $start_line ]] || fail "the allowlist is not in place before the proxy starts"
 pass
 
+# --- the sidecar's daemon is out of reach of station containers --------------
+tname="the dind entrypoint firewalls the daemon port before the daemon starts"
+gbin="$work/gbin"
+mkdir -p "$gbin"
+cat > "$gbin/iptables" << 'FAKE'
+#!/usr/bin/env bash
+if [[ $1 == -A ]]; then
+  echo "${0##*/} $*" >> "$GLOG"
+  [[ ${0##*/} != "${GFAIL:-}" ]] || exit 1
+fi
+FAKE
+cp "$gbin/iptables" "$gbin/ip6tables"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$gbin/modprobe"
+# shellcheck disable=SC2016 # expanded by the fake
+printf '#!/usr/bin/env bash\necho "dockerd $*" >> "$GLOG"\n' > "$gbin/dockerd-entrypoint.sh"
+chmod +x "$gbin"/*
+python3 -I - "$compose" > "$work/guard.sh" << 'PY' || fail "the dind service has no sh -euc entrypoint"
+import sys, yaml
+entry = yaml.safe_load(open(sys.argv[1]))["services"]["dind"]["entrypoint"]
+assert entry[:2] == ["sh", "-euc"] and len(entry) == 3, entry
+print(entry[2].replace("$$", "$"))
+PY
+run_guard() { # [name of the command whose rules fail]
+  : > "$work/guard.log"
+  # shellcheck disable=SC2031 # the outer PATH is the one wanted
+  env PATH="$gbin:$PATH" GLOG="$work/guard.log" GFAIL="${1:-}" sh -euc "$(cat "$work/guard.sh")" > /dev/null 2>&1
+}
+families=(iptables)
+if [[ -e /proc/net/if_inet6 ]]; then families+=(ip6tables); fi
+want=
+for f in "${families[@]}"; do
+  want+="$f -A INPUT -p tcp --dport 2375 -i lo -j ACCEPT"$'\n'
+  want+="$f -A INPUT -p tcp --dport 2375 -i eth0 -j ACCEPT"$'\n'
+  want+="$f -A INPUT -p tcp --dport 2375 -j DROP"$'\n'
+done
+run_guard || fail "the entrypoint failed"
+[[ $(cat "$work/guard.log") == "${want}dockerd " ]] || fail "unexpected sequence: $(cat "$work/guard.log")"
+for f in "${families[@]}"; do
+  if run_guard "$f"; then fail "the entrypoint went on after $f failed"; fi
+  if grep -q '^dockerd' "$work/guard.log"; then fail "the daemon started after $f failed"; fi
+done
+pass
+
+tname="dind-setup is ready only when a station cannot reach the daemon"
+sbin="$work/sbin"
+mkdir -p "$sbin" "$work/sroot/scripts"
+# Fakes for a whole dind-setup.sh run. The probe container exits PROBE_EXIT.
+cat > "$sbin/docker" << 'FAKE'
+#!/usr/bin/env bash
+echo "docker $*" >> "$SLOG"
+case "$*" in
+  "network inspect --format "*) echo "$PROBE_GATEWAY" ;;
+  "run --rm --network factory-egress "*)
+    printf '%s' "${PROBE_CONNECT-0.000000}"
+    exit "$PROBE_EXIT"
+    ;;
+  "ps -aq "*) printf '%s' "${PROXY_LEFT-}" ;;
+esac
+FAKE
+for f in mkdir chown rm; do printf '#!/usr/bin/env bash\nexit 0\n' > "$sbin/$f"; done
+# shellcheck disable=SC2016 # expanded by the fake
+printf '#!/usr/bin/env bash\necho "touch $*" >> "$SLOG"\n' > "$sbin/touch"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$sbin/sleep"
+chmod +x "$sbin"/*
+cat > "$work/sroot/scripts/build-station-image.sh" << FAKE
+[[ \${1:-} != --print ]] || exec bash "$build_script" "\$@"
+FAKE
+run_setup() { # probe exit code, gateway
+  : > "$work/setup.log"
+  # shellcheck disable=SC2031 # the outer PATH is the one wanted
+  env -u FACTORY_EGRESS_ALLOW_EXTRA PATH="$sbin:$PATH" SLOG="$work/setup.log" PROBE_EXIT="$1" PROBE_GATEWAY="$2" \
+    DOCKER_HOST=tcp://fake:2375 FACTORY_REPO_ROOT="$work/sroot" bash "$wdir/dind-setup.sh" > "$work/setup.out" 2>&1
+}
+for code in 7 28; do
+  run_setup "$code" 172.30.0.1 || fail "not ready although the probe could not connect (curl exit $code): $(cat "$work/setup.out")"
+  grep -qx 'touch /tmp/dind-setup.ready' "$work/setup.log" || fail "not marked ready (curl exit $code)"
+  grep -q '^docker run -d --name factory-egress-proxy' "$work/setup.log" || fail "the proxy was not started"
+done
+grep -F -- "--entrypoint curl localhost/factory-station:claude-${ver}-opencode-${oc_ver}-gh-${gh_ver} " "$work/setup.log" |
+  grep -F -- "--noproxy * " | grep -qF 'http://172.30.0.1:2375/_ping' || fail "wrong probe: $(cat "$work/setup.log")"
+# 0: the daemon answered. 52: it connected. 125, 127: the probe did not run.
+for args in "0 172.30.0.1" "52 172.30.0.1" "125 172.30.0.1" "127 172.30.0.1" "7 "; do
+  if run_setup "${args%% *}" "${args#* }"; then fail "went on with probe exit and gateway '$args'"; fi
+  if grep -q '^touch' "$work/setup.log"; then fail "marked ready with probe exit and gateway '$args'"; fi
+  if grep -q '^docker run -d' "$work/setup.log"; then fail "started the proxy with probe exit and gateway '$args'"; fi
+  grep -qx 'docker rm -f factory-egress-proxy' "$work/setup.log" || fail "an old proxy is left running with '$args'"
+  if grep -q 'could not confirm' "$work/setup.out"; then fail "warned although the proxy is gone"; fi
+done
+# 28 with a connect time: connected, then the answer timed out.
+if PROBE_CONNECT=0.000212 run_setup 28 172.30.0.1; then fail "went on although the probe connected before timing out"; fi
+if grep -q '^touch' "$work/setup.log"; then fail "marked ready although the probe connected before timing out"; fi
+grep -q 'can reach the Docker daemon' "$work/setup.out" || fail "the reason is not logged: $(cat "$work/setup.out")"
+if PROXY_LEFT=abc123 run_setup 0 172.30.0.1; then fail "went on with a reachable daemon"; fi
+grep -q 'could not confirm the egress proxy is gone' "$work/setup.out" || fail "a proxy that was not removed is not reported"
+pass
+
 # --- live: the proxy checks of station-container.md section 3 ---------------
 tname="proxy checks from inside the sidecar"
 if [[ ${FACTORY_TEST_LIVE:-} != 1 ]]; then
@@ -323,6 +420,26 @@ else
   [[ $(inner api.github.com "${proxy[@]}") == 200 ]] || fail "api.github.com not reachable through the proxy"
   [[ $(inner example.com "${proxy[@]}") == 000 ]] || fail "example.com reachable through the proxy"
   [[ $(inner api.github.com) == 000 ]] || fail "api.github.com reachable without the proxy"
+  pass
+
+  tname="no container in the sidecar can reach its daemon"
+  # The lanes and dind-setup reach it over the Compose network; bridges cannot.
+  for svc in watcher-main watcher-build dind-setup; do
+    docker compose -f "$compose" exec -T "$svc" docker version > /dev/null || fail "$svc cannot reach the daemon"
+  done
+  eth0=$(docker compose -f "$compose" exec -T dind sh -c "ip -4 -o addr show dev eth0 | awk '{sub(/\\/.*/, \"\", \$4); print \$4}'")
+  [[ -n $eth0 ]] || fail "the sidecar has no eth0 address"
+  for net in factory-egress factory-egress-out bridge; do
+    gw=$(docker compose -f "$compose" exec -T dind docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$net")
+    [[ -n $gw ]] || fail "$net has no gateway address"
+    for addr in "$gw" "$eth0"; do
+      code=0
+      connected=$(docker compose -f "$compose" exec -T watcher-main docker run --rm --network "$net" --entrypoint curl "$station_img" \
+        -s -o /dev/null -w '%{time_connect}' --noproxy '*' --connect-timeout 5 -m 10 "http://$addr:2375/_ping") || code=$?
+      [[ $code:$connected == 7:0.000000 || $code:$connected == 28:0.000000 ]] ||
+        fail "$net to $addr:2375: curl exit $code, connect time $connected, wanted 7 or 28 and no connection"
+    done
+  done
   pass
 fi
 echo "all watcher compose tests passed"
