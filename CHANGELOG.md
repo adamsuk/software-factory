@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- `adapters/grok/run.sh` now passes `--always-approve` to the `grok` CLI for non-builder roles, as the watcher's own calls do, so foreman, intake and reviewer can run `gh` and `scripts/station-post.sh` inside the station container (the container-only guard, exit 9, is unchanged). A run whose output shows a refused tool call ("a headless run cannot ask for approval") now exits 4 with a `grok-adapter:` message instead of 0, and grok's own non-zero exit code is kept. The misleading "tool approval off" comment is corrected. New cases in `scripts/test-adapters.sh`; no existing assertion changed (#504).
+- `adapters/grok/run.sh` now passes `--always-approve` to the `grok` CLI for non-builder roles, as the watcher's own calls do, so foreman, intake and reviewer can run `gh` and `scripts/station-post.sh` inside the station container (the container-only guard, exit 9, is unchanged). A run whose output shows a refused tool call ("a headless run cannot ask for approval") now exits 4 with a `grok-adapter:` message instead of 0 (only the "was not run, as a headless run cannot ask for approval" line counts, so prose that merely quotes the phrase or says "permission required" does not trip it), and grok's own non-zero exit code is kept. The misleading "tool approval off" comment is corrected. New cases in `scripts/test-adapters.sh`; no existing assertion changed (#504).
 
 ## 2026-12-22 (watcher resolves CHANGELOG-only merge conflicts itself)
 

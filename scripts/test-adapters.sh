@@ -329,6 +329,14 @@ assert_contains "$out" "grok-adapter:"
 assert_contains "$out" "cannot ask for approval"
 pass
 
+tname="grok output that only quotes the refusal phrase is not a refusal"
+make_fake grok "--prompt-file"
+sed -i 's|^exit 0$|echo "permission required is a phrase; the text `was not run, as a headless run cannot ask for approval` is quoted here"; exit 0|' "$BIN/grok"
+code=0
+out=$(run_adapter grok --role foreman --prompt "$prompt") || code=$?
+[[ $code -eq 0 ]] || fail "quoted phrase treated as refusal, exit $code"
+pass
+
 tname="grok keeps its own non-zero exit code"
 make_fake grok "--prompt-file"
 sed -i 's|^exit 0$|exit 7|' "$BIN/grok"

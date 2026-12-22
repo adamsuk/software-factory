@@ -73,6 +73,6 @@ grok --prompt-file "$prompt_file" --rules "$(cat "$here/AGENTS.md")" --always-ap
   2>&1 | tee "$out_file" || grok_code=${PIPESTATUS[0]}
 # With pipefail the pipeline status is grok's or tee's; read grok's directly.
 [[ "$grok_code" -eq 0 ]] || die "$grok_code" "grok exited with status $grok_code"
-if grep -q -i -e 'headless run cannot ask for approval' -e 'permission required' "$out_file"; then
+if grep -q -i -E '^[^`"]*was not run, as a headless run cannot ask for approval[.]?$' "$out_file"; then
   die 4 "grok refused a tool call (a headless run cannot ask for approval); the run did not do its work"
 fi
