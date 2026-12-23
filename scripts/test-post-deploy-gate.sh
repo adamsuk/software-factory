@@ -44,6 +44,7 @@ post_deploy_script() { printf "%s\n" "$here/check-post-deploy.sh"; }
 log() { :; }
 note() { :; }
 parse_close_targets() { echo "o/r 7"; }
+# shellcheck disable=SC2329
 work_order_text() { cat "$work/wo.md"; }
 swap_factory_label() { echo "$1#$2 $3" >> "$work/labels"; }
 
@@ -66,6 +67,7 @@ printf -- '---\nissue: 7\npost_deploy_url: %s/ok\n---\n' "$base" > "$work/wo.md"
 run; want_held "unreachable server withholds factory:done"
 
 # Fetch failure (gh error, rate limit, missing file) must fail closed.
+# shellcheck disable=SC2329
 work_order_text() { return 1; }
 run; want_held "work order fetch failure withholds factory:done"
 work_order_text() { :; }
