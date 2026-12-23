@@ -246,7 +246,7 @@ If it's missing, reconstruct it from the issue's triage comment + the PR's
 own diff/title (same front-matter shape foreman.md documents — `repo`,
 `issue`, `issue_repo`, `title`, `branch`, `base`, `test_command`,
 `setup_command`, `changelog`, `merge_allowed`, `review_bot`, `attempt`,
-`created`), then land it the way the ticket's shape calls for:
+`created`; plus the optional post-deploy fields below), then land it the way the ticket's shape calls for:
 
 - **Cross-repo ticket** (target repo ≠ `$FACTORY_HOME_REPO`): open a
   dedicated `chore/<issue>-work-order` PR into `$FACTORY_HOME_REPO`
@@ -261,6 +261,20 @@ own diff/title (same front-matter shape foreman.md documents — `repo`,
   in: `git worktree add /tmp/<tag> origin/<branch> --detach`, add the file,
   commit, `git push origin HEAD:<branch>`, then
   `git worktree remove /tmp/<tag>`.
+
+**Optional post-deploy check (#231).** A work order's front matter may name
+one check that must pass before the issue gets `factory:done`:
+
+```yaml
+post_deploy_url: https://example.com/health   # http(s) request URL
+post_deploy_status: 200                       # expected status (default 200)
+post_deploy_contains: "ok"                    # optional text the body must hold
+```
+
+The watcher runs `scripts/check-post-deploy.sh` for it when the PR merges and
+withholds `factory:done` (the label stays as it is) until the check passes. A
+work order with no `post_deploy_url` reaches `factory:done` as before. Never
+put a secret in the URL or text: the fields live in a committed file.
 
 ## Step 4 — wait for checks, then handle merge conflicts if any
 
