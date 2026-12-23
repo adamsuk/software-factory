@@ -64,3 +64,9 @@ run; want_done "field outside front matter is ignored"
 kill "$srv"; wait "$srv" 2>/dev/null || true; srv=""
 printf -- '---\nissue: 7\npost_deploy_url: %s/ok\n---\n' "$base" > "$work/wo.md"
 run; want_held "unreachable server withholds factory:done"
+
+# Fetch failure (gh error, rate limit, missing file) must fail closed.
+work_order_text() { return 1; }
+run; want_held "work order fetch failure withholds factory:done"
+work_order_text() { :; }
+run; want_held "empty work order withholds factory:done"

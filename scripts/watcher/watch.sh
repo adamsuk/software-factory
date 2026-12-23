@@ -1664,10 +1664,15 @@ post_deploy_script() {
 
 # Post-deploy gate (#231). Return 0 when factory:done may be applied: the work
 # order names no check, or the named check passed. Return 1 when a check is
-# named and has not passed (mismatch, unreachable, script missing).
+# named and has not passed (mismatch, unreachable, script missing), or when the
+# work order cannot be fetched (fail closed).
 post_deploy_ok() {
   local target=$1 num=$2 text fm url status contains script out
-  text=$(work_order_text "$target" "$num")
+  text=$(work_order_text "$target" "$num") || text=""
+  if [[ -z ${text//[[:space:]]/} ]]; then
+    log "post-deploy check: work order unavailable for ${target}#${num}; withholding factory:done"
+    return 1
+  fi
   fm=$(printf '%s\n' "$text" | awk 'NR==1 && $0!="---" {exit} NR>1 && $0=="---" {exit} NR>1 {print}')
   url=$(printf '%s\n' "$fm" | sed -n 's/^post_deploy_url:[[:space:]]*//p' | head -1 | tr -d '"\047\r')
   [[ -n $url ]] || return 0
