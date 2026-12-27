@@ -19,7 +19,7 @@ jobs:
     # The job takes about 15 seconds; this is headroom, not an expectation.
     timeout-minutes: 5
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           # Hosts from the Harden-Runner insights of lint run 43247802965; no wildcards.
           egress-policy: block
@@ -58,7 +58,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           # The job only checks out and fetches the base branch, both from github.com.
           # Proven by this job running in block mode on the pull request that set it (adamsuk/software-factory#379).
@@ -94,7 +94,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           # Hosts from the Harden-Runner insights of lint run 43247802965 (apt install step); exact hosts, no wildcards; port 80 only for the two ubuntu apt hosts.
           egress-policy: block
